@@ -121,8 +121,12 @@ export const Users = (ChosenHTMLElement = WebWorker()) => class Users extends Ch
         localEpoch: event.detail.localEpoch,
         sessionEpoch: event.detail.sessionEpoch,
         uid: event.detail.uid,
-        nickname: (await this.getNickname()).nickname,
-        publicKey: await this.getPublicKey(),
+        nickname: this.hasAttribute('no-nickname')
+          ? ''
+          : (await this.getNickname()).nickname,
+        publicKey: this.hasAttribute('no-public-key')
+          ? ''
+          : await this.getPublicKey(),
         locationOrigin: location.origin,
         // @ts-ignore
         ninjaVersion: `${Environment.stage} ${Environment.version}`,
