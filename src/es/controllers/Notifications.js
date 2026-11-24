@@ -235,7 +235,7 @@ export const Notifications = (ChosenHTMLElement = WebWorker()) => class Notifica
       }
     }
 
-    this.usersEventListener = async event => {
+    this.usersEventListener = event => {
       if (event.detail.selfUser?.uid) {
         this.uidResolve(event.detail.selfUser.uid)
         this.globalEventTarget.removeEventListener(`${this.namespace}users`, this.usersEventListener)
