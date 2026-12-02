@@ -27,4 +27,4 @@
 	url = https://github.com/WinstonFassett/y-webrtc-trystero.git
 [submodule "servers/y-webrtc"]
 	path = servers/y-webrtc
-	url = git@github.com:decentral-ninja/y-webrtc.git
+	url = https://github.com/decentral-ninja/y-webrtc.git
