@@ -72,6 +72,8 @@
  * @return {CustomElementConstructor | *}
  */
 export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends ChosenHTMLElement {
+  /** @type {KEY_CONTAINERS | []} */
+  #lastGetKeysContainers= []
   /**
    * Creates an instance keys. The constructor will be called for every custom element using this class when initially created.
    *
@@ -196,6 +198,12 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
   }
 
   connectedCallback () {
+    this.inform = true
+    // ether inform on next #getKeys or after this timeout
+    setTimeout(() => {
+      if (this.inform) this.#getKeys()
+    }, 2000)
+    this.setKeyEpochCache = [] // must be cleared, since this is only used to avoid async issues but misses keys which are deleted or added when disconnected and other room does keys stuff
     this.globalEventTarget.addEventListener(`${this.namespace}get-active-room-public-key`, this.getActiveRoomPublicKeyEventListener)
     this.globalEventTarget.addEventListener(`${this.namespace}get-active-room-default-key`, this.getActiveRoomDefaultKeyEventListener)
     this.globalEventTarget.addEventListener(`${this.namespace}set-active-room-default-key`, this.setActiveRoomDefaultKeyEventListener)
@@ -247,8 +255,8 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
 
   /**
    * @async
-   * @param {(any)=>void} resolve
-   * @param {boolean} dispatch
+   * @param {any} resolve
+   * @param {boolean|undefined} dispatch
    * @param {string|undefined} name
    * @param {any} detail
    * @return {Promise<any | false>}
@@ -463,9 +471,27 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
       bubbles: true,
       cancelable: true,
       composed: true
-    }))).then(data => Array.isArray(data.value)
-      ? data.value
-      : [])
+    }))).then(data => {
+      const allKeyContainers = Array.isArray(data.value)
+        ? data.value
+        : []
+      // inform about changed keys since disconnected
+      if (this.inform && this.#lastGetKeysContainers.length) {
+        const lastGetKeysContainers = this.#lastGetKeysContainers
+        this.inform = false // only inform once after connectedCallback
+        // check for deleted keyContainers
+        lastGetKeysContainers.forEach(lastKeyContainer => {
+          // keyContainer got deleted
+          if (!allKeyContainers.some(keyContainer => lastKeyContainer.key.epoch === keyContainer.key.epoch)) this.respond(undefined, undefined, `${this.namespace}key-deleted`, {epoch: lastKeyContainer.key.epoch, deleted: [lastKeyContainer], keyContainers: allKeyContainers})
+        })
+        // check for added keyContainers
+        allKeyContainers.forEach(keyContainer => {
+          // keyContainer got added
+          if (!lastGetKeysContainers.some(lastKeyContainer => lastKeyContainer.key.epoch === keyContainer.key.epoch)) this.respond(undefined, undefined, `${this.namespace}new-key`, {newKey: keyContainer, keyContainers: allKeyContainers})
+        })
+      }
+      return (this.#lastGetKeysContainers = allKeyContainers)
+    })
   }
 
   /**
