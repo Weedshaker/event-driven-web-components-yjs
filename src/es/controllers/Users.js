@@ -28,7 +28,8 @@ import("../EventDrivenYjs").InitialUserValue & {
     mutuallyConnectedUsers: ConnectedUsers,
     mutuallyConnectedUsersCount: number,
     nickname?: string,
-    publicKey?: string,
+    publicKey?: string, // TODO: deprecated P-256 but needed as fallback for older versions before 2.5.6
+    publicKey384?: string, // ECDH P-384 as new standard for key sharing
     locationOrigin: string,
     ninjaVersion: string
   }
@@ -102,6 +103,9 @@ export const Users = (ChosenHTMLElement = WebWorker()) => class Users extends Ch
     if (options.namespace) this.namespace = options.namespace
     else if (!this.namespace) this.namespace = 'yjs-'
 
+    // a Map with promises resolving getPublicKey (key === algorithm)
+    this._getPublicKeyPromise = new Map()
+
     // get the own user uid once for further use at this.usersObserveEventListener
     this.awarenessChangeEventListenerOnce = event => {
       this.uidResolve(event.detail.uid)
@@ -126,7 +130,16 @@ export const Users = (ChosenHTMLElement = WebWorker()) => class Users extends Ch
           : (await this.getNickname()).nickname,
         publicKey: this.hasAttribute('no-public-key')
           ? ''
-          : await this.getPublicKey(),
+          : await this.getPublicKey({
+            name: 'ECDH',
+            namedCurve: 'P-256'
+          }),
+        publicKey384: this.hasAttribute('no-public-key')
+          ? ''
+          : await this.getPublicKey({
+            name: 'ECDH',
+            namedCurve: 'P-384'
+          }),
         locationOrigin: location.origin,
         // @ts-ignore
         ninjaVersion: `${Environment.stage} ${Environment.version}`,
@@ -402,13 +415,18 @@ export const Users = (ChosenHTMLElement = WebWorker()) => class Users extends Ch
     this.removeEventListener(`${this.namespace}update-awareness-epoch`, this.updateAwarenessEpochEventListener)
   }
 
-  async getPublicKey () {
-    const publicKey = await (this._getPublicKeyPromise || (this._getPublicKeyPromise = new Promise(resolve => this.dispatchEvent(new CustomEvent(`${this.namespace}get-active-room-public-key`, {
-      detail: { resolve },
+  /**
+   * @param {any} [algorithm=undefined]
+   * @returns {Promise<string>}
+   */
+  async getPublicKey (algorithm) {
+    const key = JSON.stringify(algorithm || {})
+    const publicKey = await (this._getPublicKeyPromise.get(key) || (this._getPublicKeyPromise.set(key, new Promise(resolve => this.dispatchEvent(new CustomEvent(`${this.namespace}get-active-room-public-key`, {
+      detail: { resolve, algorithm },
       bubbles: true,
       cancelable: true,
       composed: true
-    })))))
+    }))))).get(key))
     if (publicKey.error) return ''
     return JSON.stringify(publicKey)
   }

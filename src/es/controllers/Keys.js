@@ -110,7 +110,7 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
     this.setKeyEpochCache = []
 
     this.getActiveRoomPublicKeyEventListener = async event => {
-      const keys = await this.#getActiveRoomKeyPair()
+      const keys = await this.#getActiveRoomKeyPair(event.detail?.algorithm)
       // @ts-ignore
       return this.respond(event.detail?.resolve, event.detail?.dispatch, event.detail?.name || `${this.namespace}active-room-public-key`, keys.error ? keys : keys.publicKey)
     }
@@ -286,9 +286,10 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
    * each room holds an async key pair in the storage, which is also on the self.user object and gets generated, in case it does not yet exist
    *
    * @async
+   * @param {any} [algorithm=undefined]
    * @returns {Promise<import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').KEY_PAIR | GENERAL_ERROR>}
    */
-  async #getActiveRoomKeyPair () {
+  async #getActiveRoomKeyPair (algorithm) {
     const activeRoom = await new Promise(resolve => this.dispatchEvent(new CustomEvent(`${this.namespace}get-active-room`, {
       detail: {
         resolve
@@ -297,11 +298,15 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
       cancelable: true,
       composed: true
     })))
-    if (activeRoom?.keyPair?.privateKey?.jsonWebKey && activeRoom?.keyPair?.publicKey?.jsonWebKey) return activeRoom.keyPair
+    const key = algorithm?.namedCurve === 'P-256'
+      ? 'keyPair'
+      : `keyPair${algorithm?.namedCurve ? algorithm.namedCurve.replace('P-', '') : ''}`
+    if (activeRoom?.[key]?.privateKey?.jsonWebKey && activeRoom?.[key]?.publicKey?.jsonWebKey) return activeRoom[key]
     /** @type {import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').KEY_PAIR} */
     const keyPair = await new Promise(resolve => this.dispatchEvent(new CustomEvent('crypto-generate-key', {
       detail: {
         resolve,
+        algorithm,
         synchronous: false,
         jsonWebKey: true
       },
@@ -312,7 +317,7 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
     // @ts-ignore
     if (keyPair.error) return keyPair
     this.dispatchEvent(new CustomEvent(`${this.namespace}merge-active-room`, {
-      detail: { keyPair },
+      detail: { [key]: keyPair },
       bubbles: true,
       cancelable: true,
       composed: true
@@ -745,10 +750,23 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
    * @returns {Promise<{keyContainers: KEY_CONTAINERS | null, encrypted: import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').ENCRYPTED} | import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').JSON_WEB_KEY_TO_CRYPTOKEY_ERROR | import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').ENCRYPTED_ERROR | import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').JSON_WEB_KEY_TO_CRYPTOKEY_ERROR | import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').DERIVE_ERROR | GENERAL_ERROR>}
    */
   async #shareKey (shareKeyContainer, privateKey, publicKey) {
+    let algorithm = publicKey.cryptoKey.algorithm
+    if (!algorithm) {
+      const publicCryptoKey = await new Promise(resolve => this.dispatchEvent(new CustomEvent('crypto-get-json-web-key-to-crypto-key', {
+        detail: {
+          resolve,
+          jsonWebKey: publicKey.jsonWebKey
+        },
+        bubbles: true,
+        cancelable: true,
+        composed: true
+      })))
+      if (!publicCryptoKey.error) algorithm = publicCryptoKey.algorithm
+    }
     const derivedKey = await new Promise(async resolve => this.dispatchEvent(new CustomEvent('crypto-derive-key', { // eslint-disable-line
       detail: {
         resolve,
-        privateKey: privateKey || (await this.#getActiveRoomKeyPair()).privateKey,
+        privateKey: privateKey || (await this.#getActiveRoomKeyPair(algorithm)).privateKey,
         publicKey,
         jsonWebKey: true
       },
@@ -804,10 +822,23 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
    * @returns {Promise<{keyContainers: KEY_CONTAINERS | null, decrypted: KEY_CONTAINER} | import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').JSON_WEB_KEY_TO_CRYPTOKEY_ERROR | RECEIVE_KEY_PARSE_ERROR | import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').DECRYPTED_ERROR | import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').JSON_WEB_KEY_TO_CRYPTOKEY_ERROR | import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').DERIVE_ERROR | GENERAL_ERROR>}
    */
   async #receiveKey (encrypted, privateKey, publicKey, setActiveRoomDefaultKey) {
+    let algorithm = publicKey.cryptoKey.algorithm
+    if (!algorithm) {
+      const publicCryptoKey = await new Promise(resolve => this.dispatchEvent(new CustomEvent('crypto-get-json-web-key-to-crypto-key', {
+        detail: {
+          resolve,
+          jsonWebKey: publicKey.jsonWebKey
+        },
+        bubbles: true,
+        cancelable: true,
+        composed: true
+      })))
+      if (!publicCryptoKey.error) algorithm = publicCryptoKey.algorithm
+    }
     const derivedKey = await new Promise(async resolve => this.dispatchEvent(new CustomEvent('crypto-derive-key', { // eslint-disable-line
       detail: {
         resolve,
-        privateKey: privateKey || (await this.#getActiveRoomKeyPair()).privateKey,
+        privateKey: privateKey || (await this.#getActiveRoomKeyPair(algorithm)).privateKey,
         publicKey,
         jsonWebKey: true
       },
