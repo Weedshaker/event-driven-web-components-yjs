@@ -3769,7 +3769,10 @@ const defaultRelayUrls = (Environment.trackers
   'relay.snort.social',
   'relay.verified-nostr.com',
   'yabu.me/v2'
-]).map(url => 'wss://' + url);
+]).map(url => url.includes('://')
+  ? url
+  : 'wss://' + url
+);
 
 /**
  * @module awareness-protocol
