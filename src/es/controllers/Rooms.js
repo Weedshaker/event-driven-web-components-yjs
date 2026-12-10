@@ -164,7 +164,7 @@ export const Rooms = (ChosenHTMLElement = HTMLElement) => class Rooms extends Ch
           delete rooms.value[event.detail.name.replace(/'/g, '"')]
           self.indexedDB.deleteDatabase(event.detail.name.replace(/'/g, '"'))
         }
-      } else if (event.detail.names.length) {
+      } else if (event.detail.names?.length) {
         event.detail.names.forEach(name => {
           delete rooms.value[name]
           self.indexedDB.deleteDatabase(name)
@@ -180,7 +180,7 @@ export const Rooms = (ChosenHTMLElement = HTMLElement) => class Rooms extends Ch
         cancelable: true,
         composed: true
       }))
-      if (event.detail.name || event.detail.names.length) {
+      if (event.detail.name || event.detail.names?.length) {
         this.dispatchEvent(new CustomEvent(`${this.namespace}deleted-room`, {
           detail: {
             rooms: event.detail.name
