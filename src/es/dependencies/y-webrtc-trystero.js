@@ -3750,9 +3750,7 @@ const joinRoom = strategy({
     client.send(await createEvent(rootTopic, toJson({peerId: selfId})))
 });
 
-const defaultRelayUrls = (Environment.trackers
-    ? Environment.trackers
-    : []).concat([ // SST: Manually added Environment.trackers concat
+const defaultRelayUrls = [ // SST: Manually added Environment.trackers concat
   'eu.purplerelay.com',
   'ftp.halifax.rwth-aachen.de/nostr',
   'multiplexer.huszonegy.world',
@@ -3769,7 +3767,10 @@ const defaultRelayUrls = (Environment.trackers
   'relay.snort.social',
   'relay.verified-nostr.com',
   'yabu.me/v2'
-]).map(url => url.includes('://')
+].concat(Environment.trackers
+    ? Environment.trackers
+    : []
+  ).map(url => url.includes('://')
   ? url
   : 'wss://' + url
 );
