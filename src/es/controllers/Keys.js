@@ -380,6 +380,8 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
    * @returns {Promise<KEY_CONTAINERS|import("../../event-driven-web-components-prototypes/src/controllers/Crypto.js").JSON_WEB_KEY_TO_CRYPTOKEY_ERROR>}
    */
   async #setKey (keyContainer, publicKey = null, setActiveRoomDefaultKey = false) {
+    // @ts-ignore
+    if (typeof keyContainer.key.epoch !== 'string' || /^[\w{}":,-]+$/.test(keyContainer.key.epoch)) return {error: true, message: 'Invalid key epoch', jsonWebKey: keyContainer.key.jsonWebKey}
     let allKeyContainers
     if ((allKeyContainers = await this.#getKeys()).some(allKeyContainer => allKeyContainer.key.epoch === keyContainer.key.epoch) || this.setKeyEpochCache.includes(keyContainer.key.epoch)) return allKeyContainers
     this.setKeyEpochCache.push(keyContainer.key.epoch)
