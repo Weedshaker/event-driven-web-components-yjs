@@ -58,7 +58,7 @@
 /**
  * @typedef {{
  *  keyEpochs: [string, string][],
- *  publicKeys: [string, string][],
+ *  publicKeys: [string, string][], // TODO: not tested nor anywhere implemented yet
  * }} KEY_ACCEPTS
  */
 
@@ -415,7 +415,7 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
         ...keysAccept
       }
       // @ts-ignore
-      if (!keysAccept.keyEpochs.some(keyEpoch => keyEpoch[0] === keyContainer?.key?.epoch) && (!publicKey || !keysAccept.publicKeys.some(acceptPublicKey => acceptPublicKey[0] === publicKey))) return {error: true, message: `KeyEpoch or publicKey is not listed at ${this.roomNamePrefix}keys-accept-from`, jsonWebKey: keyContainer?.key?.jsonWebKey}
+      if (!keysAccept.keyEpochs.some(keyEpoch => keyEpoch[0] === keyContainer?.key?.epoch) && (!publicKey || !keysAccept.publicKeys.some(acceptPublicKey => acceptPublicKey[0] === JSON.stringify(publicKey)))) return {error: true, message: `KeyEpoch or publicKey is not listed at ${this.roomNamePrefix}keys-accept-from`, jsonWebKey: keyContainer?.key?.jsonWebKey}
       const keyEpochsMap = new Map(keysAccept.keyEpochs)
       const publicKeysMap = new Map(keysAccept.publicKeys)
       const sample = keyEpochsMap.get(keyContainer?.key?.epoch) || publicKeysMap.get(publicKey)
