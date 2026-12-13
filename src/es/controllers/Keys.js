@@ -952,7 +952,7 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
    * @returns {Promise<boolean>}
    */
   async #acceptKeyFrom (command = 'set', keyEpochs = [], publicKeys = []) {
-    if (!keyEpochs.length && !publicKeys.length) false
+    if (!keyEpochs.length && !publicKeys.length) return false
     if (command === 'set') {
       return !(await new Promise(resolve => this.dispatchEvent(new CustomEvent('storage-merge', {
         detail: {
