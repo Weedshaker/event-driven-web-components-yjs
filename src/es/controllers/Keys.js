@@ -57,8 +57,8 @@
 
 /**
  * @typedef {{
- *  keyEpochs: string[],
- *  publicKeys: string[],
+ *  keyEpochs: [string, string][],
+ *  publicKeys: [string, string][],
  * }} KEY_ACCEPTS
  */
 
@@ -99,6 +99,11 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
       const arrIndex = array.findIndex(arrElement => arrElement !== element && arrElement.uid === element.uid)
       if (arrIndex !== -1 && arrIndex < index) return false
       return true
+    }
+    // having a map in an array [[key, value], [key, value]] we filter for unique key
+    this.arrayFilterKeyFunction = (element, index, array) => {
+      const arrIndex = array.findIndex(arrElement => arrElement[0] === element[0])
+      return arrIndex === -1 || arrIndex === index
     }
     // filter for unique objects by publicKey
     this.arrayPublicKeyFilterFunction = (element, index, array) => {
@@ -410,7 +415,18 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
         ...keysAccept
       }
       // @ts-ignore
-      if (!keysAccept.keyEpochs.some(keyEpoch => keyEpoch === keyContainer?.key?.epoch) && (!publicKey || !keysAccept.publicKeys.some(acceptPublicKey => acceptPublicKey === publicKey))) return {error: true, message: `KeyEpoch or publicKey is not listed at ${this.roomNamePrefix}keys-accept-from`, jsonWebKey: keyContainer?.key?.jsonWebKey}
+      if (!keysAccept.keyEpochs.some(keyEpoch => keyEpoch[0] === keyContainer?.key?.epoch) && (!publicKey || !keysAccept.publicKeys.some(acceptPublicKey => acceptPublicKey[0] === publicKey))) return {error: true, message: `KeyEpoch or publicKey is not listed at ${this.roomNamePrefix}keys-accept-from`, jsonWebKey: keyContainer?.key?.jsonWebKey}
+      const keyEpochsMap = new Map(keysAccept.keyEpochs)
+      const publicKeysMap = new Map(keysAccept.publicKeys)
+      const sample = keyEpochsMap.get(keyContainer?.key?.epoch) || publicKeysMap.get(publicKey)
+      if (sample) {
+        let encrypted = null
+        try {
+          encrypted = JSON.parse(sample)
+        } catch (error) {}
+        // @ts-ignore
+        if (encrypted && (await this.#decrypt(encrypted, keyContainer, undefined, false)).decrypted?.error) return {error: true, message: 'Key does not decrypt the requested message!', jsonWebKey: keyContainer?.key?.jsonWebKey}
+      }
     }
     let allKeyContainers
     if ((allKeyContainers = await this.#getKeys()).some(allKeyContainer => allKeyContainer.key.epoch === keyContainer.key.epoch) || this.setKeyEpochCache.includes(keyContainer.key.epoch)) return allKeyContainers
@@ -885,7 +901,7 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
     // @ts-ignore
     const decrypted = (await this.#decrypt(encrypted, Keys.getKeyContainer(derivedKey), undefined, false)).decrypted
     // @ts-ignore
-    if (decrypted.error) return decrypted
+    if (decrypted.error) return { ...decrypted, decryptionError: true }
     let decryptedKeyContainer
     try {
       // @ts-ignore
@@ -931,8 +947,8 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
    *
    * @async
    * @param {'set'|'remove'} command
-   * @param {string[]} keyEpochs
-   * @param {string[]} publicKeys
+   * @param {[string, string][]} keyEpochs
+   * @param {[string, string][]} publicKeys
    * @returns {Promise<boolean>}
    */
   async #acceptKeyFrom (command = 'set', keyEpochs = [], publicKeys = []) {
@@ -946,7 +962,7 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
             keyEpochs,
             publicKeys
           },
-          uniqueArray: true,
+          arrayFilter: this.arrayFilterKeyFunction,
           resolve
         },
         bubbles: true,
@@ -971,11 +987,11 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
       }
       keyEpochs.forEach(keyEpoch => {
         let keyEpochIndex
-        if ((keyEpochIndex = keysAccept.keyEpochs.indexOf(keyEpoch)) !== -1) keysAccept.keyEpochs.splice(keyEpochIndex, 1)
+        if ((keyEpochIndex = keysAccept.keyEpochs.findIndex(acceptKeyEpoch => acceptKeyEpoch[0] === keyEpoch[0])) !== -1) keysAccept.keyEpochs.splice(keyEpochIndex, 1)
       })
       publicKeys.forEach(publicKey => {
         let publicKeyIndex
-        if ((publicKeyIndex = keysAccept.publicKeys.indexOf(publicKey)) !== -1) keysAccept.publicKeys.splice(publicKeyIndex, 1)
+        if ((publicKeyIndex = keysAccept.publicKeys.findIndex(acceptPublicKey => acceptPublicKey[0] === publicKey[0])) !== -1) keysAccept.publicKeys.splice(publicKeyIndex, 1)
       })
       return !(await new Promise(resolve => this.dispatchEvent(new CustomEvent('storage-set', {
         detail: {
