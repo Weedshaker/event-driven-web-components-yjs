@@ -56,6 +56,13 @@
  */
 
 /**
+ * @typedef {{
+ *  keyEpochs: string[],
+ *  publicKeys: string[],
+ * }} KEY_ACCEPTS
+ */
+
+/**
  * @typedef {KEY_CONTAINER[]} KEY_CONTAINERS
  */
 
@@ -118,7 +125,7 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
     this.setActiveRoomDefaultKeyEventListener = event => this.respond(event.detail?.resolve, event.detail?.dispatch, event.detail?.name || `${this.namespace}default-key`, this.#setActiveRoomDefaultKey(event.detail.epoch))
     this.getKeyEventListener = event => this.respond(event.detail?.resolve, event.detail?.dispatch, event.detail?.name || `${this.namespace}key`, this.#getKey(event.detail.epoch))
     this.getKeysEventListener = event => this.respond(event.detail?.resolve, event.detail?.dispatch, event.detail?.name || `${this.namespace}keys`, this.#getKeys())
-    this.setNewKeyEventListener = event => this.respond(event.detail?.resolve, event.detail?.dispatch, event.detail?.name || `${this.namespace}new-key`, this.#setNewKey(event.detail.setActiveRoomDefaultKey))
+    this.setNewKeyEventListener = event => this.respond(event.detail?.resolve, event.detail?.dispatch, event.detail?.name || `${this.namespace}new-key`, this.#setNewKey(event.detail.setActiveRoomDefaultKey, event.detail.acceptAnyKey))
     this.setKeyEventListener = async event => {
       let keyContainer = event.detail.keyContainer
       try {
@@ -157,7 +164,7 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
         })
         return console.warn('Invalid key added: ', { cryptoKey, keyContainer })
       }
-      const keyContainers = await this.#setKey(keyContainer, keyContainer.private?.origin?.publicKey || event.detail.publicKey, event.detail.setActiveRoomDefaultKey)
+      const keyContainers = await this.#setKey(keyContainer, keyContainer.private?.origin?.publicKey || event.detail.publicKey, event.detail.setActiveRoomDefaultKey, event.detail.acceptAnyKey)
       // @ts-ignore
       this.respond(event.detail?.resolve, event.detail?.dispatch, event.detail?.name || `${this.namespace}new-key`, keyContainers.error
         ? {
@@ -190,6 +197,7 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
     this.decryptEventListener = event => this.respond(event.detail?.resolve, event.detail?.dispatch, event.detail?.name || `${this.namespace}decrypted`, this.#decrypt(event.detail.encrypted, Keys.getKeyContainer(event.detail.key), event.detail.uid, event.detail.setActiveRoomDefaultKey))
     this.shareKeyEventListener = event => this.respond(event.detail?.resolve, event.detail?.dispatch, event.detail?.name || `${this.namespace}shared-key`, this.#shareKey(Keys.getKeyContainer(event.detail.key), event.detail.privateKey, event.detail.publicKey))
     this.receiveKeyEventListener = event => this.respond(event.detail?.resolve, event.detail?.dispatch, event.detail?.name || `${this.namespace}received-key`, this.#receiveKey(event.detail.encrypted, event.detail.privateKey, event.detail.publicKey, event.detail.setActiveRoomDefaultKey))
+    this.acceptKeyFromEventListener = event => this.respond(event.detail?.resolve, event.detail?.dispatch, event.detail?.name || `${this.namespace}accepted-key-from`, this.#acceptKeyFrom(event.detail.command, event.detail.keyEpochs, event.detail.publicKeys))
 
     /** @type {(any)=>void} */
     this.roomResolve = map => map
@@ -219,6 +227,7 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
     this.globalEventTarget.addEventListener(`${this.namespace}decrypt`, this.decryptEventListener)
     this.globalEventTarget.addEventListener(`${this.namespace}share-key`, this.shareKeyEventListener)
     this.globalEventTarget.addEventListener(`${this.namespace}receive-key`, this.receiveKeyEventListener)
+    this.globalEventTarget.addEventListener(`${this.namespace}accept-key-from`, this.acceptKeyFromEventListener)
     if (this.isConnected) this.connectedCallbackOnce()
   }
 
@@ -251,6 +260,7 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
     this.globalEventTarget.removeEventListener(`${this.namespace}decrypt`, this.decryptEventListener)
     this.globalEventTarget.removeEventListener(`${this.namespace}share-key`, this.shareKeyEventListener)
     this.globalEventTarget.removeEventListener(`${this.namespace}receive-key`, this.receiveKeyEventListener)
+    this.globalEventTarget.removeEventListener(`${this.namespace}accept-key-from`, this.acceptKeyFromEventListener)
   }
 
   /**
@@ -377,11 +387,31 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
    * @param {KEY_CONTAINER} keyContainer
    * @param {import("../../event-driven-web-components-prototypes/src/controllers/Crypto.js").KEY | null} publicKey
    * @param {boolean} [setActiveRoomDefaultKey=false]
+   * @param {boolean} [acceptAnyKey=false]
    * @returns {Promise<KEY_CONTAINERS|import("../../event-driven-web-components-prototypes/src/controllers/Crypto.js").JSON_WEB_KEY_TO_CRYPTOKEY_ERROR>}
    */
-  async #setKey (keyContainer, publicKey = null, setActiveRoomDefaultKey = false) {
+  async #setKey (keyContainer, publicKey = null, setActiveRoomDefaultKey = false, acceptAnyKey = false) {
     // @ts-ignore
     if (typeof keyContainer?.key?.epoch !== 'string' || !/^[\w{}":,-]+$/.test(keyContainer.key.epoch)) return {error: true, message: 'Invalid key epoch', jsonWebKey: keyContainer?.key?.jsonWebKey}
+    if (!acceptAnyKey) {
+      let { value: keysAccept } = await new Promise(resolve => this.dispatchEvent(new CustomEvent('storage-get', {
+        detail: {
+          key: `${this.roomNamePrefix}keys-accept-from`,
+          resolve
+        },
+        bubbles: true,
+        cancelable: true,
+        composed: true
+      })))
+      /** @type {KEY_ACCEPTS} */
+      keysAccept = {
+        keyEpochs: [],
+        publicKeys: [],
+        ...keysAccept
+      }
+      // @ts-ignore
+      if (!keysAccept.keyEpochs.some(keyEpoch => keyEpoch === keyContainer?.key?.epoch) && (!publicKey || !keysAccept.publicKeys.some(acceptPublicKey => acceptPublicKey === publicKey))) return {error: true, message: `KeyEpoch or publicKey is not listed at ${this.roomNamePrefix}keys-accept-from`, jsonWebKey: keyContainer?.key?.jsonWebKey}
+    }
     let allKeyContainers
     if ((allKeyContainers = await this.#getKeys()).some(allKeyContainer => allKeyContainer.key.epoch === keyContainer.key.epoch) || this.setKeyEpochCache.includes(keyContainer.key.epoch)) return allKeyContainers
     this.setKeyEpochCache.push(keyContainer.key.epoch)
@@ -448,12 +478,13 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
    *
    * @async
    * @param {boolean} setActiveRoomDefaultKey
+   * @param {boolean}  [acceptAnyKey=true]
    * @returns {Promise<{keyContainers: KEY_CONTAINERS, newKey: KEY_CONTAINER} | GENERAL_ERROR>}
    */
-  async #setNewKey (setActiveRoomDefaultKey) {
+  async #setNewKey (setActiveRoomDefaultKey, acceptAnyKey = true) {
     const newKey = await this.#_getNewKey()
     if (newKey.error) return newKey
-    const keyContainers = await this.#setKey(newKey, undefined, setActiveRoomDefaultKey)
+    const keyContainers = await this.#setKey(newKey, undefined, setActiveRoomDefaultKey, acceptAnyKey)
     // @ts-ignore
     if (keyContainers.error) return keyContainers
     return {
@@ -821,9 +852,10 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
    * @param {import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').KEY} privateKey
    * @param {import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').KEY} publicKey
    * @param {boolean} setActiveRoomDefaultKey
+   * @param {boolean} [acceptAnyKey=false]
    * @returns {Promise<{keyContainers: KEY_CONTAINERS | null, decrypted: KEY_CONTAINER} | import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').JSON_WEB_KEY_TO_CRYPTOKEY_ERROR | RECEIVE_KEY_PARSE_ERROR | import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').DECRYPTED_ERROR | import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').JSON_WEB_KEY_TO_CRYPTOKEY_ERROR | import('../../event-driven-web-components-prototypes/src/controllers/Crypto.js').DERIVE_ERROR | GENERAL_ERROR>}
    */
-  async #receiveKey (encrypted, privateKey, publicKey, setActiveRoomDefaultKey) {
+  async #receiveKey (encrypted, privateKey, publicKey, setActiveRoomDefaultKey, acceptAnyKey = false) {
     let algorithm = publicKey.cryptoKey.algorithm
     if (!algorithm) {
       const publicCryptoKey = await new Promise(resolve => this.dispatchEvent(new CustomEvent('crypto-get-json-web-key-to-crypto-key', {
@@ -864,7 +896,7 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
         message: `Error decrypted message could not be JSON parsed: ${error}`
       }
     }
-    const keyContainers = await this.#setKey(decryptedKeyContainer, publicKey, setActiveRoomDefaultKey)
+    const keyContainers = await this.#setKey(decryptedKeyContainer, publicKey, setActiveRoomDefaultKey, acceptAnyKey)
     // @ts-ignore
     if (keyContainers.error) return keyContainers
     const user = (await new Promise(resolve => this.dispatchEvent(new CustomEvent('yjs-get-user', {
@@ -891,6 +923,72 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
       decrypted: decryptedKeyContainer,
       keyContainers
     }
+  }
+
+  /**
+   * set localStorage for keyEpochs and/or origin publicKeys, which are accepted when there is #setKey acceptAnyKey=false
+   * this is a keyEpochs and publicKeys whitelisting
+   *
+   * @async
+   * @param {'set'|'remove'} command
+   * @param {string[]} keyEpochs
+   * @param {string[]} publicKeys
+   * @returns {Promise<boolean>}
+   */
+  async #acceptKeyFrom (command = 'set', keyEpochs = [], publicKeys = []) {
+    if (!keyEpochs.length && !publicKeys.length) false
+    if (command === 'set') {
+      return !(await new Promise(resolve => this.dispatchEvent(new CustomEvent('storage-merge', {
+        detail: {
+          key: `${this.roomNamePrefix}keys-accept-from`,
+          /** @type {KEY_ACCEPTS} */
+          value: {
+            keyEpochs,
+            publicKeys
+          },
+          uniqueArray: true,
+          resolve
+        },
+        bubbles: true,
+        cancelable: true,
+        composed: true
+      })))).error
+    } else if (command === 'remove') {
+      let { value: keysAccept } = await new Promise(resolve => this.dispatchEvent(new CustomEvent('storage-get', {
+        detail: {
+          key: `${this.roomNamePrefix}keys-accept-from`,
+          resolve
+        },
+        bubbles: true,
+        cancelable: true,
+        composed: true
+      })))
+      /** @type {KEY_ACCEPTS} */
+      keysAccept = {
+        keyEpochs: [],
+        publicKeys: [],
+        ...keysAccept
+      }
+      keyEpochs.forEach(keyEpoch => {
+        let keyEpochIndex
+        if ((keyEpochIndex = keysAccept.keyEpochs.indexOf(keyEpoch)) !== -1) keysAccept.keyEpochs.splice(keyEpochIndex, 1)
+      })
+      publicKeys.forEach(publicKey => {
+        let publicKeyIndex
+        if ((publicKeyIndex = keysAccept.publicKeys.indexOf(publicKey)) !== -1) keysAccept.publicKeys.splice(publicKeyIndex, 1)
+      })
+      return !(await new Promise(resolve => this.dispatchEvent(new CustomEvent('storage-set', {
+        detail: {
+          key: `${this.roomNamePrefix}keys-accept-from`,
+          value: keysAccept,
+          resolve
+        },
+        bubbles: true,
+        cancelable: true,
+        composed: true
+      })))).error
+    }
+    return false
   }
 
   /**
