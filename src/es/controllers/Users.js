@@ -455,7 +455,8 @@ export const Users = (ChosenHTMLElement = WebWorker()) => class Users extends Ch
   }
 
   getRandomNickname () {
-    return new Promise(resolve => this.dispatchEvent(new CustomEvent('yjs-get-active-room', {
+    if (this._getRandomNicknamePromise) return this._getRandomNicknamePromise
+    return (this._getRandomNicknamePromise = new Promise(resolve => this.dispatchEvent(new CustomEvent('yjs-get-active-room', {
       detail: {
         resolve
       },
@@ -470,17 +471,17 @@ export const Users = (ChosenHTMLElement = WebWorker()) => class Users extends Ch
         }
       }
       const randomNickname = `no-name-${new Date().getUTCMilliseconds()} [${await this.getClientInfo()}]`
-      this.dispatchEvent(new CustomEvent('yjs-merge-active-room', {
-        detail: { randomNickname },
+      await new Promise(resolve => this.dispatchEvent(new CustomEvent('yjs-merge-active-room', {
+        detail: { randomNickname, resolve },
         bubbles: true,
         cancelable: true,
         composed: true
-      }))
+      })))
       return {
         randomNickname,
         newlyGenerated: true
       }
-    })
+    })).finally(() => delete this._getRandomNicknamePromise)
   }
 
   async getClientInfo (userAgent = navigator.userAgent) {
