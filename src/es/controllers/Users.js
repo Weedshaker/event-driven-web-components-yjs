@@ -205,23 +205,24 @@ export const Users = (ChosenHTMLElement = WebWorker()) => class Users extends Ch
             if (user.connectedUsers) {
               user.mutuallyConnectedUsers = {}
               for (const url in user.connectedUsers) {
+                if (!Array.isArray(user.connectedUsers[url])) continue
                 connectedUsersCount += user.connectedUsers[url].length || 0
                 user.connectedUsers[url].forEach(connectedUser => {
-                  if (!connectedUser) return
+                  if (!connectedUser || typeof connectedUser !== 'object') return
                   connectedUser.isSelf = connectedUser.uid === uid
                   // look for the user on the yjs type map and check if it also contains this user in its connectedUsers
                   let connectedUserType
                   if ((connectedUserType = type.get(connectedUser.uid))) {
-                    let connectedUsersArray = connectedUserType.connectedUsers[url]
+                    let connectedUsersArray = connectedUserType.connectedUsers?.[url]
                     if (!connectedUsersArray) {
                       // match without wss:// or ws:// to cover edge case
-                      Object.keys(connectedUserType.connectedUsers).forEach(key => {
+                      Object.keys(connectedUserType.connectedUsers || {}).forEach(key => {
                         const [name, providerName] = key.split(separator)
-                        if (url.includes(name) && url.includes(providerName.replace(/^[a-zA-Z0-9+.-]*:\/\//, ''))) connectedUsersArray = connectedUserType.connectedUsers[key]
+                        if (url.includes(name) && url.includes(providerName?.replace(/^[a-zA-Z0-9+.-]*:\/\//, ''))) connectedUsersArray = connectedUserType.connectedUsers[key]
                       })
                     }
                     // only users with lastTimeVisited within24h as connected
-                    if (connectedUsersArray?.find(connectedUser => (connectedUser?.uid === user.uid))) {
+                    if (Array.isArray(connectedUsersArray) && connectedUsersArray?.find(connectedUser => (connectedUser?.uid === user.uid))) {
                       user.mutuallyConnectedUsers[url] = [...user.mutuallyConnectedUsers[url] || [], connectedUser]
                       mutuallyConnectedUsersCount++
                     }
