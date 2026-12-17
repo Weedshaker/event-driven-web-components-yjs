@@ -713,6 +713,7 @@ export const Notifications = (ChosenHTMLElement = WebWorker()) => class Notifica
         if (Array.isArray(fetchedNotification[roomName])) {
           if (!Array.isArray(notificationsData[roomName])) notificationsData[roomName] = []
           notificationsData[roomName] = notificationsData[roomName].concat(fetchedNotification[roomName].filter(notification => {
+            if (!notification || typeof notification !== 'object') return false
             if (looped.includes(notification.timestamp)) return false
             looped.push(notification.timestamp)
             notification.host = fetchedNotification.origin.replace(urlRemoveProtocolRegex, '')
