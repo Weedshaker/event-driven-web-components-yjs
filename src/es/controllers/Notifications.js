@@ -637,7 +637,7 @@ export const Notifications = (ChosenHTMLElement = WebWorker()) => class Notifica
         return response.json()
       }
       throw new Error(response.statusText)
-    }).then(json => Object.assign({ origin }, json)).catch(error => {
+    }).then(json => Object.assign({}, json, { origin })).catch(error => {
       if (wasOnline && navigator.onLine && !error.toLocaleString().includes('abort')) this.failedGetNotificationsOrigins.set(origin, { error })
       // @ts-ignore
       return console.error(error) || { error }
