@@ -117,7 +117,7 @@ export const Notifications = (ChosenHTMLElement = WebWorker()) => class Notifica
             userVisibleOnly: true,
             // https://vapidkeys.com/
             // @ts-ignore
-            applicationServerKey: self.Environment.notificationPublicKey || this.getAttribute('application-server-key') || 'BDky-QCE7l597P075T4kcg9ctjpR2h2RLmP8gnKWSkWlB_iJCIwK9Pny6W2GEkaFSq--ugcorrDVO_Bf9HuAQes'
+            applicationServerKey: this.applicationServerKey
           }).catch(async error => {
             if (error.name === 'InvalidStateError') {
               const existing = await serviceWorkerRegistration.pushManager.getSubscription()
@@ -126,7 +126,7 @@ export const Notifications = (ChosenHTMLElement = WebWorker()) => class Notifica
                 userVisibleOnly: true,
                 // https://vapidkeys.com/
                 // @ts-ignore
-                applicationServerKey: self.Environment.notificationPublicKey || this.getAttribute('application-server-key') || 'BDky-QCE7l597P075T4kcg9ctjpR2h2RLmP8gnKWSkWlB_iJCIwK9Pny6W2GEkaFSq--ugcorrDVO_Bf9HuAQes'
+                applicationServerKey: this.applicationServerKey
               })
             }
             console.warn(error)
@@ -484,6 +484,16 @@ export const Notifications = (ChosenHTMLElement = WebWorker()) => class Notifica
       }))
       this.bodyClicked = true
     }, { once: true })
+    // permission given earlier: subscribe right away (servers forget subscriptions on restart) and renew all remembered rooms, no click needed
+    if (self.Notification?.permission === 'granted') {
+      this.dispatchEvent(new CustomEvent(`${this.namespace}subscribe-notifications`, {
+        bubbles: true,
+        cancelable: true,
+        composed: true
+      }))
+      this.bodyClicked = true
+      this.serviceWorkerRegistration?.then(serviceWorkerRegistration => serviceWorkerRegistration.active?.postMessage(JSON.stringify({ key: 'resubscribe' })))
+    }
     this.dispatchEvent(new CustomEvent(`${this.namespace}get-room`, {
       detail: {
         resolve: this.roomResolve
@@ -533,9 +543,12 @@ export const Notifications = (ChosenHTMLElement = WebWorker()) => class Notifica
   setNotification (url, route, room) {
     if (!this.pushSubscription) return Promise.resolve()
     // Subscribe for notifications
-    return this.pushSubscription.then(pushSubscription => {
+    return this.pushSubscription.then(async pushSubscription => {
       if (!pushSubscription) return
-      return fetch(`${urlHttpProtocol(url)}/${route}`, {
+      // the uid lets the server skip the sender's own subscription
+      const uid = await Promise.race([this.uid, new Promise(resolve => setTimeout(resolve, 3000))])
+      const httpUrl = urlHttpProtocol(url)
+      return fetch(`${httpUrl}/${route}`, {
         method: 'POST',
         body: JSON.stringify(Object.assign(JSON.parse(JSON.stringify(pushSubscription)), { room })),
         headers: {
@@ -546,9 +559,20 @@ export const Notifications = (ChosenHTMLElement = WebWorker()) => class Notifica
           return response.text()
         }
         throw new Error(response.statusText)
-      // @ts-ignore
-      }).then(text => console.info('notification subscription', { this: this, text, url })).catch(error => console.error(error))
+      }).then(async text => {
+        // the service worker remembers room and server to renew the subscription (pushsubscriptionchange, server restart)
+        const serviceWorkerRegistration = await this.serviceWorkerRegistration
+        serviceWorkerRegistration?.active?.postMessage(JSON.stringify({ key: 'subscription', route, url: httpUrl, room, uid, applicationServerKey: this.applicationServerKey }))
+        // @ts-ignore
+        console.info('notification subscription', { this: this, text, url })
+      }).catch(error => console.error(error))
     })
+  }
+
+  get applicationServerKey () {
+    // https://vapidkeys.com/
+    // @ts-ignore
+    return self.Environment.notificationPublicKey || this.getAttribute('application-server-key') || 'BDky-QCE7l597P075T4kcg9ctjpR2h2RLmP8gnKWSkWlB_iJCIwK9Pny6W2GEkaFSq--ugcorrDVO_Bf9HuAQes'
   }
 
   /**
@@ -704,11 +728,19 @@ export const Notifications = (ChosenHTMLElement = WebWorker()) => class Notifica
     const notificationsData = {}
     Object.keys(rooms).forEach(roomName => {
       const lastEntered = rooms[roomName].entered?.[0] || Date.now()
+      // one entry per message timestamp: the same message comes from every subscribed server (push) and from /get-notifications (fetch)
+      const looped = []
       // tread push messages
+      if (Array.isArray(pushMessages[roomName])) {
+        notificationsData[roomName] = pushMessages[roomName].filter(notification => {
+          if (!notification || !(notification.timestamp > lastEntered) || looped.includes(notification.timestamp)) return false
+          looped.push(notification.timestamp)
+          return true
+        })
+      }
       if (Array.isArray(pushMessages[roomName])) notificationsData[roomName] = pushMessages[roomName].filter(notification => notification && notification.timestamp > lastEntered)
       // tread fetched messages
       const storageMessagesTimestamps = rooms[roomName].messagesTimestamps || []
-      const looped = []
       fetchMessages.forEach(fetchedNotification => {
         if (Array.isArray(fetchedNotification[roomName])) {
           if (!Array.isArray(notificationsData[roomName])) notificationsData[roomName] = []

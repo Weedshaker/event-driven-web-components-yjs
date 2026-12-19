@@ -6,27 +6,34 @@ const NotificationServiceWorker = (ChosenExtend = class {}) => class Notificatio
     super()
 
     this.notificationsMax = 9
+    // localforage keys which are no room
+    this.reservedKeys = ['uid', 'keepAlive', 'subscriptions', 'applicationServerKey']
+    // read-modify-write on localforage one after the other (several servers push the same message at once)
+    this.storeQueue = Promise.resolve()
     localforage.config({name: 'notifications'})
     this.addNotificationclickEventListener()
     this.addMessageEventListener()
     this.addPushEventListener()
+    this.addPushsubscriptionchangeEventListener()
   }
 
   addNotificationclickEventListener () {
     self.addEventListener('notificationclick', event => {
       event.notification.close()
-      if (!event.notification.data) return
-      this.removeRoom(event.notification.data.room)
-      this.eventWaitUntil(event, this.clientList.then(async clientList => {
-        let client
-        if ((client = clientList.find(client => client.url.includes(`room=${event.notification.data.room}`) || clientList[0])) && typeof client.focus === 'function') {
-          client.focus()
-          client.postMessage(JSON.stringify({key: 'click', message: 'Push notification clicked!', ...event.notification.data}))
+      const data = event.notification.data
+      if (!data?.room) return
+      this.removeRoom(data.room)
+      event.waitUntil(this.clientList.then(async clientList => {
+        // the window with exactly this room, else any DCN window (it navigates on the 'click' message), else a new window
+        const client = clientList.find(client => this.isSameRoom(this.roomOf(client), data.room)) || clientList[0]
+        if (client && typeof client.focus === 'function') {
+          // focus can be refused (no user activation); the window still navigates on the message
+          client.focus().catch(error => console.warn(error))
+          client.postMessage(JSON.stringify({key: 'click', message: 'Push notification clicked!', ...data}))
         } else {
-          const keepAlivePromise = localforage.getItem('keepAlive')
-          this.eventWaitUntil(event, keepAlivePromise)
-          clients.openWindow(location.origin && event.notification.data.hostAndPort && event.notification.data.room
-            ? `${location.origin}/?page=/chat&websocket-url=${event.notification.data.hostAndPort}?keep-alive=${await keepAlivePromise || 86400000}&room=${event.notification.data.room}`
+          const keepAlive = await localforage.getItem('keepAlive') || 86400000
+          return clients.openWindow(location.origin && data.hostAndPort
+            ? `${location.origin}/?page=/chat&websocket-url=${encodeURIComponent(`${data.hostAndPort}?keep-alive=${keepAlive}`)}&room=${encodeURIComponent(data.room)}`
             : location.origin
           )
         }
@@ -43,6 +50,9 @@ const NotificationServiceWorker = (ChosenExtend = class {}) => class Notificatio
         this.cancelNotification(event)
         return (data = null)
       }
+      // the client tells which room it (un)subscribed at which server, so the worker can renew them (pushsubscriptionchange, server restart)
+      if (data.key === 'subscription' && data.url && data.room) return event.waitUntil(this.updateSubscriptions(data))
+      if (data.key === 'resubscribe') return event.waitUntil(self.registration.pushManager.getSubscription().then(subscription => this.resubscribeAll(subscription)))
       if (data.room) {
         if (data.key === 'requestClearNotifications') {
           this.removeRoom(data.room)
@@ -50,8 +60,8 @@ const NotificationServiceWorker = (ChosenExtend = class {}) => class Notificatio
         }
         if (data.key === 'requestPostMessageAllNotifications') {
           return this.clientList.then(clientList => {
-            let client
-            if ((client = clientList.find(client => client.url.includes(`room=${data.room}`)))) this.postMessageAllNotifications(client, 'requestPostMessageAllNotifications')
+            const client = clientList.find(client => this.isSameRoom(this.roomOf(client), data.room))
+            if (client) this.postMessageAllNotifications(client, 'requestPostMessageAllNotifications')
           })
         }
       }
@@ -78,49 +88,94 @@ const NotificationServiceWorker = (ChosenExtend = class {}) => class Notificatio
   }
 
   addPushEventListener () {
-    self.addEventListener('push', async event => {
-      /*
-      // IPHONE TEST (done, did not improve)
-      event.waitUntil(self.registration.showNotification('io damn iphone', {
-        body: 'this is a test',
-      }))
-      // IPHONE TEST END
-      */
-      const clientListPromise = this.clientList
-      this.eventWaitUntil(event, clientListPromise)
-      const clientVisibilityPromise = clientListPromise.then(clientList => {
-        let client
-        if ((client = clientList.find(client => client.url.includes(`room=${data.room}`)))) {
-          return client.visibilityState
-        } else {
-          return 'hidden'
-        }
-      })
-      this.eventWaitUntil(event, clientVisibilityPromise)
+    // synchronous listener: event.waitUntil must get the whole handling before the listener returns, else
+    // the notification comes after the push event ended (Chrome drops it, Safari counts a silent push)
+    self.addEventListener('push', event => {
       let data = null
       try {
-        data = event.data.json() || null
-      } catch (e) {
-        this.cancelNotification(event, undefined, await clientVisibilityPromise === 'hidden')
-        return (data = null)
-      }
-      if (!data.room) {
-        this.cancelNotification(event, data.uid || undefined, await clientVisibilityPromise === 'hidden')
-        return (data = null)
-      }
-      const uidPromise = localforage.getItem('uid')
-      this.eventWaitUntil(event, uidPromise)
-
-      if (await clientVisibilityPromise !== 'hidden') {
-        this.cancelNotification(event)
-      } else if(!data.sendNotifications) {
-        this.cancelNotification(event, data.uid, true)
-      } else if ((await uidPromise || []).includes(data.uid)) {
-        this.cancelNotification(event, data.uid, true)
-      } else {
-        this.eventWaitUntil(event, this.showNotification(data, event, true))
-      }
+        data = event.data?.json() || null
+      } catch (error) {}
+      // Declarative Web Push shape (servers utils.js pushPayload); older servers send the notification data itself
+      if (data?.web_push === 8030) data = data.notification?.data || null
+      event.waitUntil(this.handlePush(data, !!event.notification))
     })
+  }
+
+  /**
+   * every push must end in a notification: Safari revokes the subscription after a few pushes without one
+   *
+   * @param {any} data
+   * @param {boolean} [isDeclarative=false] Safari 18.4 shows the declarative notification when the worker shows none
+   * @return {Promise<void>}
+   */
+  async handlePush (data, isDeclarative = false) {
+    const [clientList, uids] = await Promise.all([this.clientList, localforage.getItem('uid')])
+    if (!data?.room || !data.sendNotifications || (uids || []).includes(data.uid)) return this.showSilent(data?.room || 'fallback')
+    const roomIsVisible = clientList.some(client => client.visibilityState === 'visible' && this.isSameRoom(this.roomOf(client), data.room))
+    if (roomIsVisible) {
+      // the user reads the room already: Chrome/Firefox get a silent, closed notification; Safari (iOS) must keep one, so it stays, without sound
+      return this.isSafari || isDeclarative
+        ? this.showNotification(data, undefined, true, { silent: true, store: false })
+        : this.showSilent(data.room)
+    }
+    return this.showNotification(data, undefined, true)
+  }
+
+  /**
+   * @param {string} tag
+   * @return {Promise<void>}
+   */
+  async showSilent (tag) {
+    await self.registration.showNotification('Update available', { body: 'Open DCN to see what changed.', tag: `silent|${tag}`, silent: true })
+    // Safari needs a visible notification, the others accept a closed one
+    if (!this.isSafari) (await self.registration.getNotifications({ tag: `silent|${tag}` })).forEach(notification => notification.close())
+  }
+
+  addPushsubscriptionchangeEventListener () {
+    // the push service renewed or dropped the subscription: subscribe again and move every room at every server to the new one
+    self.addEventListener('pushsubscriptionchange', event => {
+      event.waitUntil((async () => {
+        const applicationServerKey = event.oldSubscription?.options?.applicationServerKey || await localforage.getItem('applicationServerKey')
+        const subscription = event.newSubscription || await self.registration.pushManager.getSubscription() || (applicationServerKey ? await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey }) : null)
+        return this.resubscribeAll(subscription, event.oldSubscription)
+      })())
+    })
+  }
+
+  /**
+   * remember which room is subscribed at which server, see Notifications.js setNotification
+   *
+   * @param {{route: 'subscribe'|'unsubscribe', url: string, room: string, uid?: string, applicationServerKey?: string}} data
+   * @return {Promise<void>}
+   */
+  updateSubscriptions (data) {
+    return (this.storeQueue = this.storeQueue.then(async () => {
+      if (data.applicationServerKey) await localforage.setItem('applicationServerKey', data.applicationServerKey)
+      const entries = (await localforage.getItem('subscriptions') || []).filter(entry => entry.url !== data.url || entry.room !== data.room)
+      if (data.route === 'subscribe') entries.push({ url: data.url, room: data.room, uid: data.uid })
+      await localforage.setItem('subscriptions', entries)
+    }).catch(error => console.warn(error)))
+  }
+
+  /**
+   * post the current push subscription to every remembered server and room (servers keep subscriptions only in memory)
+   *
+   * @param {PushSubscription|null} subscription
+   * @param {PushSubscription|null} [oldSubscription=null]
+   * @return {Promise<any>}
+   */
+  async resubscribeAll (subscription, oldSubscription = null) {
+    const entries = await localforage.getItem('subscriptions')
+    if (!subscription || !Array.isArray(entries)) return
+    const post = (entry, route, subscription) => fetch(`${entry.url}/${route}`, {
+      method: 'POST',
+      body: JSON.stringify({ ...subscription.toJSON(), room: entry.room, uid: entry.uid }),
+      headers: { 'Content-Type': 'application/json' }
+    })
+    return Promise.allSettled(entries.flatMap(entry => oldSubscription && oldSubscription.endpoint !== subscription.endpoint
+      ? [post(entry, 'unsubscribe', oldSubscription), post(entry, 'subscribe', subscription)]
+      : [post(entry, 'subscribe', subscription)]
+    ))
   }
 
   // NOTE: self.removeEventListener('push'... does not work resp. adding after the initial face is not allowed
@@ -133,10 +188,11 @@ const NotificationServiceWorker = (ChosenExtend = class {}) => class Notificatio
    * @param {Event} event
    * @return {void}
    */
-  async showNotification (data, event, isPushEvent = false) {
+  async showNotification (data, event, isPushEvent = false, { silent = false, store = true } = {}) {
     if (!data) return this.cancelNotification(event, undefined, isPushEvent)
     try {
-      this.eventWaitUntil(event, self.registration.showNotification(
+      // one notification per message: the same message from several servers replaces itself without alert, a new message alerts
+      await self.registration.showNotification(
         data.room
           ? `Update @${data.room}${data.nickname ? ` by ${data.nickname}` : ''}!`
           : `Update${data.nickname ? ` by ${data.nickname}` : ''}`,
@@ -145,23 +201,31 @@ const NotificationServiceWorker = (ChosenExtend = class {}) => class Notificatio
             ? data.body || data.text
             : `There has been an update in the room: ${data.room}`,
           data,
-          tag: data.uid,
+          tag: [data.room, data.uid, data.timestamp].join('|'),
           renotify: false,
+          silent,
           lang: navigator.language,
-          requireInteraction: true,
-          vibrate: [300, 100, 400]
+          requireInteraction: !silent,
+          vibrate: silent ? undefined : [300, 100, 400]
         }
-      ))
-      let notifications = await localforage.getItem(data.room)
-      if (Array.isArray(notifications)) {
-        notifications.unshift(data)
-        if (notifications.length > this.notificationsMax) notifications.length = this.notificationsMax // don't store more than this.notificationsMax notifications
-      } else {
-        notifications = [data]
-      }
-      localforage.setItem(data.room, notifications).then(() => this.postMessageAllNotifications(undefined, 'showNotification'))
+      )
+      if (!store) return
+      const isNew = await (this.storeQueue = this.storeQueue.then(async () => {
+        let notifications = await localforage.getItem(data.room)
+        if (Array.isArray(notifications)) {
+          if (notifications.some(notification => notification.timestamp === data.timestamp && notification.uid === data.uid)) return false
+          notifications.unshift(data)
+          if (notifications.length > this.notificationsMax) notifications.length = this.notificationsMax // don't store more than this.notificationsMax notifications
+        } else {
+          notifications = [data]
+        }
+        await localforage.setItem(data.room, notifications)
+        return true
+      }).catch(error => console.warn(error)))
+      if (isNew) this.postMessageAllNotifications(undefined, 'showNotification')
     } catch (error) {
-      this.cancelNotification(event, data.uid || undefined, isPushEvent)
+      if (isPushEvent) return this.showSilent(data.room || 'fallback')
+      this.cancelNotification(event)
     }
   }
 
@@ -191,7 +255,7 @@ const NotificationServiceWorker = (ChosenExtend = class {}) => class Notificatio
   postMessageAllNotifications (client = null, message = undefined) {
     const notifications = {}
     localforage.iterate((value, key) => {
-      if (key !== 'uid' && key !== 'keepAlive') notifications[key] = value
+      if (!this.reservedKeys.includes(key)) notifications[key] = value
     }).then(async () => {
       const clients = client
         ? [client]
@@ -217,6 +281,44 @@ const NotificationServiceWorker = (ChosenExtend = class {}) => class Notificatio
     // https://developer.mozilla.org/en-US/docs/Web/API/Event/eventPhase
     // Event.None (0) [The event is not being processed at this time.]
     if (event && promise && typeof event.waitUntil === 'function' && event.eventPhase !== 0) event.waitUntil(promise)
+  }
+
+  /**
+   * the room of a DCN window: the exact ?room= value (includes('room=chat-a') also matched chat-ab)
+   *
+   * @param {Client} client
+   * @return {string|null}
+   */
+  roomOf (client) {
+    try {
+      return new URL(client.url).searchParams.get('room')
+    } catch (error) {
+      return null
+    }
+  }
+
+  /**
+   * server room names come from the websocket path and can still be percent-encoded
+   *
+   * @param {string|null} a
+   * @param {string|null} b
+   * @return {boolean}
+   */
+  isSameRoom (a, b) {
+    if (!a || !b) return false
+    const decode = room => {
+      try {
+        return decodeURIComponent(room)
+      } catch (error) {
+        return room
+      }
+    }
+    return a === b || decode(a) === decode(b)
+  }
+
+  // all browsers on iOS are WebKit and follow Safari's push rules
+  get isSafari () {
+    return /Safari\//.test(navigator.userAgent) && !/Chrome\/|Chromium\/|Edg\/|Android/.test(navigator.userAgent)
   }
 
   get clientList () {
