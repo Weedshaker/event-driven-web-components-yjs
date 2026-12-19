@@ -550,7 +550,7 @@ export const Notifications = (ChosenHTMLElement = WebWorker()) => class Notifica
       const httpUrl = urlHttpProtocol(url)
       return fetch(`${httpUrl}/${route}`, {
         method: 'POST',
-        body: JSON.stringify(Object.assign(JSON.parse(JSON.stringify(pushSubscription)), { room })),
+        body: JSON.stringify(Object.assign(JSON.parse(JSON.stringify(pushSubscription)), { room, uid })),
         headers: {
           'Content-Type': 'application/json'
         }
@@ -738,7 +738,6 @@ export const Notifications = (ChosenHTMLElement = WebWorker()) => class Notifica
           return true
         })
       }
-      if (Array.isArray(pushMessages[roomName])) notificationsData[roomName] = pushMessages[roomName].filter(notification => notification && notification.timestamp > lastEntered)
       // tread fetched messages
       const storageMessagesTimestamps = rooms[roomName].messagesTimestamps || []
       fetchMessages.forEach(fetchedNotification => {
