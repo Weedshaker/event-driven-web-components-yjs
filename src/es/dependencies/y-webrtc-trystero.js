@@ -2613,6 +2613,13 @@ Object.defineProperties(utils, {
     },
 });
 
+/* eslint-disable */
+/* global Environment */
+/**
+ * trystero 0.21.5 (nostr strategy), MIT, (c) Dan Motzenbecker, https://github.com/dmotz/trystero
+ * Vendored in one file because of the changes marked with "SST".
+ */
+
 const {floor, random, sin} = Math;
 
 const libName = 'Trystero';
@@ -2688,34 +2695,108 @@ const strToNum = (str, limit = Number.MAX_SAFE_INTEGER) =>
 const defaultRetryMs = 3333;
 const socketRetryPeriods = {};
 
-const makeSocket = (url, onMessage) => {
-  const client = {};
+// SST: rewritten. iOS Safari leaves sockets hanging in CONNECTING or open but dead, without firing `onclose`
+const maxRetryMs = 60000;
+const socketConnectTimeout = 10000; // give up on a socket which hangs in CONNECTING
+const socketSilenceTimeout = 30000; // relays answer each event, an unanswered one for this long means the socket is dead
+const socketProbeTimeout = 5000; // same, but after a resume
+const socketResumeDelay = 400; // let iOS bring its network back up before using it
+
+/**
+ * @param {string} url
+ * @param {(data: string) => void} onMessage
+ * @param {(client: any) => void} onOpen fires on every open, also after a reconnect
+ */
+const makeSocket = (url, onMessage, onOpen) => {
+  const client = {socket: null, url, subs: new Map()};
+  // one promise for all attempts, a relay which fails its first connect is still used once it is up
+  let setReady;
+  client.ready = new Promise(res => (setReady = res));
+  let connectStart = 0;
+  let unansweredSince = 0;
+  let silenceTimeout = socketSilenceTimeout;
+  let retryTimeout;
+  let resumeTimeout;
+  let isIdle = false;
+
+  const drop = () => {
+    clearTimeout(retryTimeout);
+    const socket = client.socket;
+    if (!socket) return
+    client.socket = null;
+    socket.onopen = socket.onmessage = socket.onclose = null;
+    socket.close();
+  };
+
+  const retry = () => {
+    drop();
+    socketRetryPeriods[url] ??= defaultRetryMs;
+    retryTimeout = setTimeout(init, socketRetryPeriods[url]);
+    socketRetryPeriods[url] = Math.min(socketRetryPeriods[url] * 2, maxRetryMs);
+  };
 
   const init = () => {
-    const socket = new WebSocket(url);
-
-    socket.onclose = () => {
-      socketRetryPeriods[url] ??= defaultRetryMs;
-      setTimeout(init, socketRetryPeriods[url]);
-      socketRetryPeriods[url] *= 2;
+    drop();
+    isIdle = false;
+    connectStart = Date.now();
+    unansweredSince = 0;
+    silenceTimeout = socketSilenceTimeout;
+    const socket = client.socket = new WebSocket(url);
+    socket.onclose = retry;
+    socket.onmessage = e => {
+      unansweredSince = 0;
+      silenceTimeout = socketSilenceTimeout;
+      socketRetryPeriods[url] = defaultRetryMs;
+      onMessage(e.data);
     };
-
-    socket.onmessage = e => onMessage(e.data);
-    client.socket = socket;
-    client.url = socket.url;
-    client.ready = new Promise(
-      res =>
-        (socket.onopen = () => {
-          res(client);
-          socketRetryPeriods[url] = defaultRetryMs;
-        })
-    );
-    client.send = data => {
-      if (socket.readyState === 1) {
-        socket.send(data);
-      }
+    socket.onopen = () => {
+      onOpen(client);
+      setReady(client);
     };
   };
+
+  client.send = data => {
+    if (client.socket?.readyState === 1) {
+      unansweredSince ||= Date.now();
+      client.socket.send(data);
+    }
+  };
+
+  // no subscription left: close until the next one
+  client.sleep = () => {
+    isIdle = true;
+    drop();
+  };
+  client.wake = () => {
+    if (isIdle) init();
+  };
+
+  const resume = () => {
+    if (isIdle) return
+    if (client.socket?.readyState === 1) {
+      unansweredSince = 0;
+      silenceTimeout = socketProbeTimeout;
+      onOpen(client); // subscribes again, which the relay has to answer
+    } else {
+      socketRetryPeriods[url] = defaultRetryMs;
+      init();
+    }
+  };
+
+  setInterval(() => {
+    const now = Date.now();
+    if (client.socket?.readyState === 0 && socketConnectTimeout < now - connectStart) retry();
+    if (client.socket?.readyState === 1 && unansweredSince && silenceTimeout < now - unansweredSince) retry();
+  }, 3000);
+
+  if (isBrowser) {
+    const onResume = () => {
+      clearTimeout(resumeTimeout);
+      if (document.visibilityState === 'visible') resumeTimeout = setTimeout(resume, socketResumeDelay);
+    };
+    document.addEventListener('visibilitychange', onResume);
+    addEventListener('online', onResume);
+  }
 
   init();
 
@@ -3394,7 +3475,14 @@ var strategy = ({init, subscribe, announce}) => {
 
     const makeOffer = () => initPeer(true, config);
 
+    let didLeave = false;
+
     const connectPeer = (peer, peerId, relayId) => {
+      // SST: still connecting while leaving the room
+      if (didLeave) {
+        peer.destroy();
+        return
+      }
       if (connectedPeers[peerId]) {
         if (connectedPeers[peerId] !== peer) {
           peer.destroy();
@@ -3626,9 +3714,14 @@ var strategy = ({init, subscribe, announce}) => {
       id => delete connectedPeers[id],
       () => {
         delete occupiedRooms[appId][roomId];
+        didLeave = true;
         announceTimeouts.forEach(clearTimeout);
         unsubFns.forEach(async f => (await f)());
-        clearInterval(offerCleanupTimer);
+        // SST: only with the last room, and free the pooled peer connections
+        if (!Object.values(occupiedRooms).some(rooms => Object.keys(rooms).length)) {
+          clearInterval(offerCleanupTimer);
+          offerPool.splice(0).forEach(peer => peer.destroy());
+        }
       }
     ))
   }
@@ -3707,7 +3800,19 @@ const joinRoom = strategy({
   init: config =>
     getRelays(config, defaultRelayUrls, defaultRedundancy).map(url => {
       const client = makeSocket(url, data => {
-        const [msgType, subId, payload, relayMsg] = fromJson(data);
+        // SST: not every server in the list speaks nostr (e.g. BitTorrent trackers answer with an object)
+        let msg;
+        try {
+          msg = fromJson(data);
+        } catch {}
+        if (!Array.isArray(msg)) {
+          if (!client.didWarn) {
+            client.didWarn = true;
+            console.warn(`${libName}: ${url} is not a nostr relay, it answered: ${String(data).slice(0, 200)}`);
+          }
+          return
+        }
+        const [msgType, subId, payload, relayMsg] = msg;
 
         if (msgType !== eventMsgType) {
           const prefix = `${libName}: relay failure from ${client.url} - `;
@@ -3721,7 +3826,8 @@ const joinRoom = strategy({
         }
 
         msgHandlers[subId]?.(subIdToTopic[subId], payload.content);
-      });
+      // SST: a relay forgets all subscriptions with the socket, so repeat them on every open
+      }, client => client.subs.forEach((topic, subId) => client.send(subscribe(subId, topic))));
 
       return client.ready
     }),
@@ -3735,6 +3841,9 @@ const joinRoom = strategy({
         client.send(await createEvent(peerTopic, signal))
       );
 
+    client.subs.set(rootSubId, rootTopic);
+    client.subs.set(selfSubId, selfTopic);
+    client.wake();
     client.send(subscribe(rootSubId, rootTopic));
     client.send(subscribe(selfSubId, selfTopic));
 
@@ -3743,6 +3852,9 @@ const joinRoom = strategy({
       client.send(unsubscribe(selfSubId));
       delete msgHandlers[rootSubId];
       delete msgHandlers[selfSubId];
+      client.subs.delete(rootSubId);
+      client.subs.delete(selfSubId);
+      if (!client.subs.size) client.sleep(); // SST: don't leak the socket
     }
   },
 
@@ -4326,13 +4438,13 @@ const sendTrysteroConn = (trysteroConn, encoder) => {
  */
 const broadcastTrysteroConn = (room, m) => {
   log('broadcast message in ', BOLD, room.name, UNBOLD);
-  room.trysteroConns.forEach((conn) => {
-    try {
-      conn.room.provider.sendDocData(m);
-    } catch (e) {
-      console.log('error broadcasting', e);
-    }
-  });
+  // SST: sendDocData without a target already reaches every peer
+  if (!room.trysteroConns.size) return
+  try {
+    room.provider.sendDocData(m);
+  } catch (e) {
+    console.log('error broadcasting', e);
+  }
 };
 
 class TrysteroConn {
@@ -4365,19 +4477,15 @@ class TrysteroConn {
       writeVarUint8Array(encoder, encodeAwarenessUpdate(awareness, Array.from(awarenessStates.keys())));
       sendTrysteroConn(this, encoder);
     }
-    provider.listenDocData((data, peerId) => {
-      if (this.closed || peerId !== this.remotePeerId) return
-
-      const arr = /** @type {Uint8Array} */ (data);
-      try {
-        const answer = readPeerMessage(this, arr);
-        if (answer !== null) {
-          sendTrysteroConn(this, answer);
-        }
-      } catch (err) {
-        console.log(err);
-      }
-    });
+    // SST: the very first messages can get lost while the data channel opens, so ask again until synced
+    let retries = 5;
+    const retryInterval = setInterval(() => {
+      if (this.synced || this.closed || !room.bcconnected || !retries--) return clearInterval(retryInterval)
+      const encoder = createEncoder();
+      writeVarUint(encoder, messageSync);
+      writeSyncStep1(encoder, doc);
+      sendTrysteroConn(this, encoder);
+    }, 2000);
   }
 
   onClose () {
@@ -4400,9 +4508,9 @@ class TrysteroConn {
   }
 
   destroy () {
+    // SST
     this.closed = true;
     this.connected = false;
-
     // remove from room if still present
     if (this.room.trysteroConns.has(this.remotePeerId)) this.room.trysteroConns.delete(this.remotePeerId);
   }
@@ -4614,6 +4722,7 @@ class TrysteroDocRoom {
 const openRoom = (doc, provider, name, password) => {
   // there must only be one room
   if (rooms.has(name)) {
+    // SST: replace the room instead of throwing
     rooms.get(name)?.destroy();
     console.info(create$2(`A Yjs Doc connected to room "${name}" already exists!`));
   }
@@ -4689,12 +4798,24 @@ class TrysteroProvider extends ObservableV2 {
 
     // Create the room with the password
     this.room = openRoom(doc, this, roomName, password);
-    doc.on('destroy', () => this.destroy());
+    this.destroy = this.destroy.bind(this);
+    doc.on('destroy', this.destroy);
 
     // Set up Trystero actions
     const [sendDocData, listenDocData] = trysteroRoom.makeAction('docdata');
     this.sendDocData = sendDocData;
     this.listenDocData = listenDocData;
+    // SST: trystero keeps only one listener per action, so listen once and answer the peer who sent the message
+    listenDocData((data, peerId) => {
+      if (!this.room) return
+      const conn = this.room.trysteroConns.get(peerId);
+      try {
+        const answer = conn ? readPeerMessage(conn, data) : readMessage(this.room, data, () => {});
+        if (answer !== null) this.sendDocData(toUint8Array(answer), peerId);
+      } catch (err) {
+        console.log(err);
+      }
+    });
   }
 
   destroy () {
@@ -4704,7 +4825,7 @@ class TrysteroProvider extends ObservableV2 {
       this.room.destroy();
       rooms.delete(this.roomName);
     }
-    if (this.trystero?.leave) this.trystero.leave();
+    if (this.trystero?.leave) this.trystero.leave(); // SST: leave the room
     this.emit('destroy', []);
     super.destroy();
   }

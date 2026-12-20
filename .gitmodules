@@ -28,3 +28,6 @@
 [submodule "servers/y-webrtc"]
 	path = servers/y-webrtc
 	url = https://github.com/decentral-ninja/y-webrtc.git
+[submodule "servers/y-webrtc-trystero"]
+	path = servers/y-webrtc-trystero
+	url = https://github.com/decentral-ninja/y-webrtc-trystero.git

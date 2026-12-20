@@ -26,7 +26,7 @@ export default [{
   ]
 },
 {
-  input: './src/y-webrtc/src/y-webrtc.js',
+  input: './servers/y-webrtc/src/y-webrtc.js',
   external: id => /^(\.\/yjs\.js|yjs)/.test(id),
   output: {
     name: 'Y-WEBRTC',
@@ -40,7 +40,7 @@ export default [{
   ]
 },
 {
-  input: './src/y-webrtc-trystero/src/y-webrtc-trystero.js',
+  input: './servers/y-webrtc-trystero/src/y-webrtc-trystero.js',
   external: id => /^(\.\/yjs\.js|yjs)/.test(id),
   output: {
     name: 'Y-WEBRTC-TRYSTERO',
@@ -59,13 +59,10 @@ export default [{
     nodeResolve({
       mainFields: ['module', 'browser', 'main']
     })
-  ],
-  watch: {
-    include: './src/y-webrtc-trystero/src/y-webrtc-trystero.js'
-  }
+  ]
 },
 {
-  input: './src/y-websocket/src/y-websocket.js',
+  input: './servers/y-websocket/src/y-websocket.js',
   external: id => /^(\.\/yjs\.js|yjs)/.test(id),
   output: {
     name: 'Y-WEBSOCKET',

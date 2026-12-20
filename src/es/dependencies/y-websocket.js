@@ -14,7 +14,7 @@ import * as Y from './yjs.js';
  *
  * @function
  */
-const create$1 = () => new Map();
+const create$2 = () => new Map();
 
 /**
  * Get map property. Create T if property is undefined and set T on map.
@@ -25,11 +25,12 @@ const create$1 = () => new Map();
  * ```
  *
  * @function
- * @template T,K
- * @param {Map<K, T>} map
+ * @template V,K
+ * @template {Map<K,V>} MAP
+ * @param {MAP} map
  * @param {K} key
- * @param {function():T} createT
- * @return {T}
+ * @param {function():V} createT
+ * @return {V}
  */
 const setIfUndefined = (map, key, createT) => {
   let set = map.get(key);
@@ -38,6 +39,14 @@ const setIfUndefined = (map, key, createT) => {
   }
   return set
 };
+
+/**
+ * Utility module to work with sets.
+ *
+ * @module set
+ */
+
+const create$1 = () => new Set();
 
 /**
  * Utility module to work with strings.
@@ -84,7 +93,7 @@ const _encodeUtf8Polyfill = str => {
   return buf
 };
 
-/* istanbul ignore next */
+/* c8 ignore next */
 const utf8TextEncoder = /** @type {TextEncoder} */ (typeof TextEncoder !== 'undefined' ? new TextEncoder() : null);
 
 /**
@@ -97,20 +106,20 @@ const _encodeUtf8Native = str => utf8TextEncoder.encode(str);
  * @param {string} str
  * @return {Uint8Array}
  */
-/* istanbul ignore next */
+/* c8 ignore next */
 const encodeUtf8 = utf8TextEncoder ? _encodeUtf8Native : _encodeUtf8Polyfill;
 
-/* istanbul ignore next */
+/* c8 ignore next */
 let utf8TextDecoder = typeof TextDecoder === 'undefined' ? null : new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-/* istanbul ignore next */
+/* c8 ignore start */
 if (utf8TextDecoder && utf8TextDecoder.decode(new Uint8Array()).length === 1) {
   // Safari doesn't handle BOM correctly.
   // This fixes a bug in Safari 13.0.5 where it produces a BOM the first time it is called.
   // utf8TextDecoder.decode(new Uint8Array()).length === 1 on the first call and
   // utf8TextDecoder.decode(new Uint8Array()).length === 1 on the second call
   // Another issue is that from then on no BOM chars are recognized anymore
-  /* istanbul ignore next */
+  /* c8 ignore next */
   utf8TextDecoder = null;
 }
 
@@ -125,7 +134,7 @@ if (utf8TextDecoder && utf8TextDecoder.decode(new Uint8Array()).length === 1) {
  * @param {T|null|undefined} v
  * @return {T|null}
  */
-/* istanbul ignore next */
+/* c8 ignore next */
 const undefinedToNull = v => v === undefined ? null : v;
 
 /* global localStorage, addEventListener */
@@ -138,7 +147,7 @@ const undefinedToNull = v => v === undefined ? null : v;
  * @module storage
  */
 
-/* istanbul ignore next */
+/* c8 ignore start */
 class VarStoragePolyfill {
   constructor () {
     this.map = new Map();
@@ -159,37 +168,206 @@ class VarStoragePolyfill {
     return this.map.get(key)
   }
 }
+/* c8 ignore stop */
 
-/* istanbul ignore next */
 /**
  * @type {any}
  */
 let _localStorage = new VarStoragePolyfill();
 let usePolyfill = true;
 
+/* c8 ignore start */
 try {
   // if the same-origin rule is violated, accessing localStorage might thrown an error
-  /* istanbul ignore next */
   if (typeof localStorage !== 'undefined') {
     _localStorage = localStorage;
     usePolyfill = false;
   }
 } catch (e) { }
+/* c8 ignore stop */
 
-/* istanbul ignore next */
 /**
  * This is basically localStorage in browser, or a polyfill in nodejs
  */
+/* c8 ignore next */
 const varStorage = _localStorage;
 
-/* istanbul ignore next */
 /**
  * A polyfill for `addEventListener('storage', event => {..})` that does nothing if the polyfill is being used.
  *
  * @param {function({ key: string, newValue: string, oldValue: string }): void} eventHandler
  * @function
  */
+/* c8 ignore next */
 const onChange = eventHandler => usePolyfill || addEventListener('storage', /** @type {any} */ (eventHandler));
+
+/**
+ * Utility module to work with Arrays.
+ *
+ * @module array
+ */
+
+
+/**
+ * Transforms something array-like to an actual Array.
+ *
+ * @function
+ * @template T
+ * @param {ArrayLike<T>|Iterable<T>} arraylike
+ * @return {T}
+ */
+const from = Array.from;
+
+/**
+ * Utility functions for working with EcmaScript objects.
+ *
+ * @module object
+ */
+
+
+/**
+ * @param {Object<string,any>} obj
+ */
+const keys = Object.keys;
+
+/**
+ * @todo implement mapToArray & map
+ *
+ * @template R
+ * @param {Object<string,any>} obj
+ * @param {function(any,string):R} f
+ * @return {Array<R>}
+ */
+const map = (obj, f) => {
+  const results = [];
+  for (const key in obj) {
+    results.push(f(obj[key], key));
+  }
+  return results
+};
+
+/**
+ * @param {Object<string,any>} obj
+ * @return {number}
+ */
+const length$1 = obj => keys(obj).length;
+
+/**
+ * Calls `Object.prototype.hasOwnProperty`.
+ *
+ * @param {any} obj
+ * @param {string|symbol} key
+ * @return {boolean}
+ */
+const hasProperty = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+
+/**
+ * Common functions and function call helpers.
+ *
+ * @module function
+ */
+
+
+/**
+ * @template T
+ *
+ * @param {T} a
+ * @param {T} b
+ * @return {boolean}
+ */
+const equalityStrict = (a, b) => a === b;
+
+/* c8 ignore start */
+
+/**
+ * @param {any} a
+ * @param {any} b
+ * @return {boolean}
+ */
+const equalityDeep = (a, b) => {
+  if (a == null || b == null) {
+    return equalityStrict(a, b)
+  }
+  if (a.constructor !== b.constructor) {
+    return false
+  }
+  if (a === b) {
+    return true
+  }
+  switch (a.constructor) {
+    case ArrayBuffer:
+      a = new Uint8Array(a);
+      b = new Uint8Array(b);
+    // eslint-disable-next-line no-fallthrough
+    case Uint8Array: {
+      if (a.byteLength !== b.byteLength) {
+        return false
+      }
+      for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) {
+          return false
+        }
+      }
+      break
+    }
+    case Set: {
+      if (a.size !== b.size) {
+        return false
+      }
+      for (const value of a) {
+        if (!b.has(value)) {
+          return false
+        }
+      }
+      break
+    }
+    case Map: {
+      if (a.size !== b.size) {
+        return false
+      }
+      for (const key of a.keys()) {
+        if (!b.has(key) || !equalityDeep(a.get(key), b.get(key))) {
+          return false
+        }
+      }
+      break
+    }
+    case Object:
+      if (length$1(a) !== length$1(b)) {
+        return false
+      }
+      for (const key in a) {
+        if (!hasProperty(a, key) || !equalityDeep(a[key], b[key])) {
+          return false
+        }
+      }
+      break
+    case Array:
+      if (a.length !== b.length) {
+        return false
+      }
+      for (let i = 0; i < a.length; i++) {
+        if (!equalityDeep(a[i], b[i])) {
+          return false
+        }
+      }
+      break
+    default:
+      return false
+  }
+  return true
+};
+
+/**
+ * @template V
+ * @template {V} OPTS
+ *
+ * @param {V} value
+ * @param {Array<OPTS>} options
+ */
+// @ts-ignore
+const isOneOf = (value, options) => options.includes(value);
+/* c8 ignore stop */
 
 /**
  * Isomorphic module to work access the environment (query params, env variables).
@@ -197,25 +375,26 @@ const onChange = eventHandler => usePolyfill || addEventListener('storage', /** 
  * @module map
  */
 
-/* istanbul ignore next */
+
+/* c8 ignore next */
 // @ts-ignore
-const isNode = typeof process !== 'undefined' && process.release && /node|io\.js/.test(process.release.name);
-/* istanbul ignore next */
-const isBrowser = typeof window !== 'undefined' && !isNode;
+const isNode = typeof process !== 'undefined' && process.release &&
+  /node|io\.js/.test(process.release.name);
+/* c8 ignore next */
+const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined' && !isNode;
 
 /**
  * @type {Map<string,string>}
  */
 let params;
 
-/* istanbul ignore next */
+/* c8 ignore start */
 const computeParams = () => {
   if (params === undefined) {
     if (isNode) {
-      params = create$1();
+      params = create$2();
       const pargs = process.argv;
       let currParamName = null;
-      /* istanbul ignore next */
       for (let i = 0; i < pargs.length; i++) {
         const parg = pargs[i];
         if (parg[0] === '-') {
@@ -233,11 +412,10 @@ const computeParams = () => {
       if (currParamName !== null) {
         params.set(currParamName, '');
       }
-    // in ReactNative for example this would not be true (unless connected to the Remote Debugger)
+      // in ReactNative for example this would not be true (unless connected to the Remote Debugger)
     } else if (typeof location === 'object') {
-      params = create$1()
-      // eslint-disable-next-line no-undef
-      ;(location.search || '?').slice(1).split('&').forEach(kv => {
+      params = create$2(); // eslint-disable-next-line no-undef
+      (location.search || '?').slice(1).split('&').forEach((kv) => {
         if (kv.length !== 0) {
           const [key, value] = kv.split('=');
           params.set(`--${fromCamelCase(key, '-')}`, value);
@@ -245,36 +423,53 @@ const computeParams = () => {
         }
       });
     } else {
-      params = create$1();
+      params = create$2();
     }
   }
   return params
 };
+/* c8 ignore stop */
 
 /**
  * @param {string} name
  * @return {boolean}
  */
-/* istanbul ignore next */
-const hasParam = name => computeParams().has(name);
-// export const getArgs = name => computeParams() && args
+/* c8 ignore next */
+const hasParam = (name) => computeParams().has(name);
 
 /**
  * @param {string} name
  * @return {string|null}
  */
-/* istanbul ignore next */
-const getVariable = name => isNode ? undefinedToNull(process.env[name.toUpperCase()]) : undefinedToNull(varStorage.getItem(name));
+/* c8 ignore next 4 */
+const getVariable = (name) =>
+  isNode
+    ? undefinedToNull(process.env[name.toUpperCase()])
+    : undefinedToNull(varStorage.getItem(name));
 
 /**
  * @param {string} name
  * @return {boolean}
  */
-/* istanbul ignore next */
-const hasConf = name => hasParam('--' + name) || getVariable(name) !== null;
+/* c8 ignore next 2 */
+const hasConf = (name) =>
+  hasParam('--' + name) || getVariable(name) !== null;
 
-/* istanbul ignore next */
+/* c8 ignore next */
 hasConf('production');
+
+/* c8 ignore next 2 */
+const forceColor = isNode &&
+  isOneOf(process.env.FORCE_COLOR, ['true', '1', '2']);
+
+/* c8 ignore start */
+!hasParam('no-colors') &&
+  (!isNode || process.stdout.isTTY || forceColor) && (
+  !isNode || hasParam('color') || forceColor ||
+    getVariable('COLORTERM') !== null ||
+    (getVariable('TERM') || '').includes('color')
+);
+/* c8 ignore stop */
 
 /**
  * Common Math expressions.
@@ -303,6 +498,7 @@ const max = (a, b) => a > b ? a : b;
 const pow = Math.pow;
 
 /* eslint-env browser */
+
 const BIT8 = 128;
 const BITS7 = 127;
 
@@ -311,6 +507,7 @@ const BITS7 = 127;
  *
  * @module number
  */
+
 
 const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER;
 
@@ -342,6 +539,7 @@ const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER;
  * @module encoding
  */
 
+
 /**
  * A BinaryEncoder handles the encoding to an Uint8Array.
  */
@@ -369,7 +567,7 @@ const createEncoder = () => new Encoder();
  * @param {Encoder} encoder
  * @return {number}
  */
-const length$1 = encoder => {
+const length = encoder => {
   let len = encoder.cpos;
   for (let i = 0; i < encoder.bufs.length; i++) {
     len += encoder.bufs[i].length;
@@ -385,7 +583,7 @@ const length$1 = encoder => {
  * @return {Uint8Array} The created ArrayBuffer.
  */
 const toUint8Array = encoder => {
-  const uint8arr = new Uint8Array(length$1(encoder));
+  const uint8arr = new Uint8Array(length(encoder));
   let curPos = 0;
   for (let i = 0; i < encoder.bufs.length; i++) {
     const d = encoder.bufs[i];
@@ -444,7 +642,7 @@ const _maxStrBSize = _strBuffer.length / 3;
 const _writeVarStringNative = (encoder, str) => {
   if (str.length < _maxStrBSize) {
     // We can encode the string into the existing buffer
-    /* istanbul ignore else */
+    /* c8 ignore next */
     const written = utf8TextEncoder.encodeInto(str, _strBuffer).written || 0;
     writeVarUint(encoder, written);
     for (let i = 0; i < written; i++) {
@@ -478,8 +676,8 @@ const _writeVarStringPolyfill = (encoder, str) => {
  * @param {Encoder} encoder
  * @param {String} str The string that is to be encoded.
  */
-/* istanbul ignore next */
-const writeVarString = utf8TextEncoder ? _writeVarStringNative : _writeVarStringPolyfill;
+/* c8 ignore next */
+const writeVarString = (utf8TextEncoder && utf8TextEncoder.encodeInto) ? _writeVarStringNative : _writeVarStringPolyfill;
 
 /**
  * Append fixed-length Uint8Array to the encoder.
@@ -520,6 +718,19 @@ const writeVarUint8Array = (encoder, uint8Array) => {
 };
 
 /**
+ * Error helpers.
+ *
+ * @module error
+ */
+
+/**
+ * @param {string} s
+ * @return {Error}
+ */
+/* c8 ignore next */
+const create = s => new Error(s);
+
+/**
  * Efficient schema-less binary decoding with support for variable length encoding.
  *
  * Use [lib0/decoding] with [lib0/encoding]. Every encoding function has a corresponding decoding function.
@@ -546,6 +757,10 @@ const writeVarUint8Array = (encoder, uint8Array) => {
  *
  * @module decoding
  */
+
+
+const errorUnexpectedEndOfArray = create('Unexpected end of array');
+const errorIntegerOutOfRange = create('Integer out of Range');
 
 /**
  * A Decoder handles the decoding of an Uint8Array.
@@ -627,7 +842,8 @@ const readUint8 = decoder => decoder.arr[decoder.pos++];
 const readVarUint = decoder => {
   let num = 0;
   let mult = 1;
-  while (true) {
+  const len = decoder.arr.length;
+  while (decoder.pos < len) {
     const r = decoder.arr[decoder.pos++];
     // num = num | ((r & binary.BITS7) << len)
     num = num + (r & BITS7) * mult; // shift $r << (7*#iterations) and add it to num
@@ -635,11 +851,13 @@ const readVarUint = decoder => {
     if (r < BIT8) {
       return num
     }
-    /* istanbul ignore if */
+    /* c8 ignore start */
     if (num > MAX_SAFE_INTEGER) {
-      throw new Error('Integer out of range!')
+      throw errorIntegerOutOfRange
     }
+    /* c8 ignore stop */
   }
+  throw errorUnexpectedEndOfArray
 };
 
 /**
@@ -655,7 +873,7 @@ const readVarUint = decoder => {
  * @param {Decoder} decoder
  * @return {String} The read String.
  */
-/* istanbul ignore next */
+/* c8 ignore start */
 const _readVarStringPolyfill = decoder => {
   let remainingLen = readVarUint(decoder);
   if (remainingLen === 0) {
@@ -680,6 +898,7 @@ const _readVarStringPolyfill = decoder => {
     return decodeURIComponent(escape(encodedString))
   }
 };
+/* c8 ignore stop */
 
 /**
  * @function
@@ -698,7 +917,7 @@ const _readVarStringNative = decoder =>
  * @return {String} The read String
  *
  */
-/* istanbul ignore next */
+/* c8 ignore next */
 const readVarString = utf8TextDecoder ? _readVarStringNative : _readVarStringPolyfill;
 
 /**
@@ -706,6 +925,7 @@ const readVarString = utf8TextDecoder ? _readVarStringNative : _readVarStringPol
  *
  * @module buffer
  */
+
 
 /**
  * @param {number} len
@@ -728,7 +948,7 @@ const createUint8ArrayViewFromArrayBuffer = (buffer, byteOffset, length) => new 
  */
 const createUint8ArrayFromArrayBuffer = buffer => new Uint8Array(buffer);
 
-/* istanbul ignore next */
+/* c8 ignore start */
 /**
  * @param {Uint8Array} bytes
  * @return {string}
@@ -741,6 +961,7 @@ const toBase64Browser = bytes => {
   // eslint-disable-next-line no-undef
   return btoa(s)
 };
+/* c8 ignore stop */
 
 /**
  * @param {Uint8Array} bytes
@@ -748,7 +969,7 @@ const toBase64Browser = bytes => {
  */
 const toBase64Node = bytes => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
 
-/* istanbul ignore next */
+/* c8 ignore start */
 /**
  * @param {string} s
  * @return {Uint8Array}
@@ -762,6 +983,7 @@ const fromBase64Browser = s => {
   }
   return bytes
 };
+/* c8 ignore stop */
 
 /**
  * @param {string} s
@@ -771,13 +993,14 @@ const fromBase64Node = s => {
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
 };
 
-/* istanbul ignore next */
+/* c8 ignore next */
 const toBase64 = isBrowser ? toBase64Browser : toBase64Node;
 
-/* istanbul ignore next */
+/* c8 ignore next */
 const fromBase64 = isBrowser ? fromBase64Browser : fromBase64Node;
 
 /* eslint-env browser */
+
 
 /**
  * @typedef {Object} Channel
@@ -790,6 +1013,7 @@ const fromBase64 = isBrowser ? fromBase64Browser : fromBase64Node;
  */
 const channels = new Map();
 
+/* c8 ignore start */
 class LocalStoragePolyfill {
   /**
    * @param {string} room
@@ -810,8 +1034,10 @@ class LocalStoragePolyfill {
     varStorage.setItem(this.room, toBase64(createUint8ArrayFromArrayBuffer(buf)));
   }
 }
+/* c8 ignore stop */
 
 // Use BroadcastChannel or Polyfill
+/* c8 ignore next */
 const BC = typeof BroadcastChannel === 'undefined' ? LocalStoragePolyfill : BroadcastChannel;
 
 /**
@@ -820,11 +1046,12 @@ const BC = typeof BroadcastChannel === 'undefined' ? LocalStoragePolyfill : Broa
  */
 const getChannel = room =>
   setIfUndefined(channels, room, () => {
-    const subs = new Set();
+    const subs = create$1();
     const bc = new BC(room);
     /**
      * @param {{data:ArrayBuffer}} e
      */
+    /* c8 ignore next */
     bc.onmessage = e => subs.forEach(sub => sub(e.data, 'broadcastchannel'));
     return {
       bc, subs
@@ -838,7 +1065,10 @@ const getChannel = room =>
  * @param {string} room
  * @param {function(any, any):any} f
  */
-const subscribe = (room, f) => getChannel(room).subs.add(f);
+const subscribe = (room, f) => {
+  getChannel(room).subs.add(f);
+  return f
+};
 
 /**
  * Unsubscribe from `publish` global events.
@@ -847,7 +1077,15 @@ const subscribe = (room, f) => getChannel(room).subs.add(f);
  * @param {string} room
  * @param {function(any, any):any} f
  */
-const unsubscribe = (room, f) => getChannel(room).subs.delete(f);
+const unsubscribe = (room, f) => {
+  const channel = getChannel(room);
+  const unsubscribed = channel.subs.delete(f);
+  if (unsubscribed && channel.subs.size === 0) {
+    channel.bc.close();
+    channels.delete(room);
+  }
+  return unsubscribed
+};
 
 /**
  * Publish data to all subscribers (including subscribers on this tab)
@@ -869,6 +1107,7 @@ const publish = (room, data, origin = null) => {
  * @module time
  */
 
+
 /**
  * Return current unix time.
  *
@@ -879,6 +1118,7 @@ const getUnixTime = Date.now;
 /**
  * @module sync-protocol
  */
+
 
 /**
  * @typedef {Map<number, number>} StateMap
@@ -1024,34 +1264,11 @@ const readAuthMessage = (decoder, y, permissionDeniedHandler) => {
 };
 
 /**
- * Utility module to work with sets.
- *
- * @module set
- */
-
-const create = () => new Set();
-
-/**
- * Utility module to work with Arrays.
- *
- * @module array
- */
-
-/**
- * Transforms something array-like to an actual Array.
- *
- * @function
- * @template T
- * @param {ArrayLike<T>|Iterable<T>} arraylike
- * @return {T}
- */
-const from = Array.from;
-
-/**
  * Observable class prototype.
  *
  * @module observable
  */
+
 
 /**
  * Handles named events.
@@ -1064,7 +1281,7 @@ class Observable {
      * Some desc.
      * @type {Map<N, any>}
      */
-    this._observers = create$1();
+    this._observers = create$2();
   }
 
   /**
@@ -1072,7 +1289,7 @@ class Observable {
    * @param {function} f
    */
   on (name, f) {
-    setIfUndefined(this._observers, name, create).add(f);
+    setIfUndefined(this._observers, name, create$1).add(f);
   }
 
   /**
@@ -1115,151 +1332,18 @@ class Observable {
    */
   emit (name, args) {
     // copy all listeners to an array first to make sure that no event is emitted to listeners that are subscribed while the event handler is called.
-    return from((this._observers.get(name) || create$1()).values()).forEach(f => f(...args))
+    return from((this._observers.get(name) || create$2()).values()).forEach(f => f(...args))
   }
 
   destroy () {
-    this._observers = create$1();
+    this._observers = create$2();
   }
 }
 
 /**
- * Utility functions for working with EcmaScript objects.
- *
- * @module object
- */
-
-/**
- * @param {Object<string,any>} obj
- */
-const keys = Object.keys;
-
-/**
- * @template R
- * @param {Object<string,any>} obj
- * @param {function(any,string):R} f
- * @return {Array<R>}
- */
-const map = (obj, f) => {
-  const results = [];
-  for (const key in obj) {
-    results.push(f(obj[key], key));
-  }
-  return results
-};
-
-/**
- * @param {Object<string,any>} obj
- * @return {number}
- */
-const length = obj => keys(obj).length;
-
-/**
- * Calls `Object.prototype.hasOwnProperty`.
- *
- * @param {any} obj
- * @param {string|symbol} key
- * @return {boolean}
- */
-const hasProperty = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
-
-/**
- * Common functions and function call helpers.
- *
- * @module function
- */
-
-/**
- * @template T
- *
- * @param {T} a
- * @param {T} b
- * @return {boolean}
- */
-const equalityStrict = (a, b) => a === b;
-
-/**
- * @param {any} a
- * @param {any} b
- * @return {boolean}
- */
-const equalityDeep = (a, b) => {
-  if (a == null || b == null) {
-    return equalityStrict(a, b)
-  }
-  if (a.constructor !== b.constructor) {
-    return false
-  }
-  if (a === b) {
-    return true
-  }
-  switch (a.constructor) {
-    case ArrayBuffer:
-      a = new Uint8Array(a);
-      b = new Uint8Array(b);
-    // eslint-disable-next-line no-fallthrough
-    case Uint8Array: {
-      if (a.byteLength !== b.byteLength) {
-        return false
-      }
-      for (let i = 0; i < a.length; i++) {
-        if (a[i] !== b[i]) {
-          return false
-        }
-      }
-      break
-    }
-    case Set: {
-      if (a.size !== b.size) {
-        return false
-      }
-      for (const value of a) {
-        if (!b.has(value)) {
-          return false
-        }
-      }
-      break
-    }
-    case Map: {
-      if (a.size !== b.size) {
-        return false
-      }
-      for (const key of a.keys()) {
-        if (!b.has(key) || !equalityDeep(a.get(key), b.get(key))) {
-          return false
-        }
-      }
-      break
-    }
-    case Object:
-      if (length(a) !== length(b)) {
-        return false
-      }
-      for (const key in a) {
-        if (!hasProperty(a, key) || !equalityDeep(a[key], b[key])) {
-          return false
-        }
-      }
-      break
-    case Array:
-      if (a.length !== b.length) {
-        return false
-      }
-      for (let i = 0; i < a.length; i++) {
-        if (!equalityDeep(a[i], b[i])) {
-          return false
-        }
-      }
-      break
-    default:
-      return false
-  }
-  return true
-};
-
-/**
  * @module awareness-protocol
  */
+
 
 const outdatedTimeout = 30000;
 
@@ -1524,6 +1608,7 @@ const applyAwarenessUpdate = (awareness, update, origin) => {
  * @module url
  */
 
+
 /**
  * @param {Object<string,string>} params
  * @return {string}
@@ -1534,6 +1619,7 @@ const encodeQueryParams = params =>
 /**
  * @module provider/websocket
  */
+
 
 const messageSync = 0;
 const messageQueryAwareness = 3;
@@ -1615,6 +1701,12 @@ messageHandlers[messageAuth] = (
 
 // @todo - this should depend on awareness.outdatedTime
 const messageReconnectTimeout = 30000;
+// give up on a socket which hangs in CONNECTING (iOS Safari fires no event in that case)
+const connectTimeout = 10000;
+// after a resume, an open socket has to answer a sync request within this time
+const probeTimeout = 5000;
+// let iOS bring its network back up before using it
+const resumeDelay = 400;
 
 /**
  * @param {WebsocketProvider} provider
@@ -1643,6 +1735,78 @@ const readMessage = (provider, buf, emitSynced) => {
 };
 
 /**
+ * Drop a socket and schedule the reconnect right away, without waiting for `onclose`,
+ * which WebKit does not reliably fire.
+ *
+ * @param {WebsocketProvider} provider
+ * @param {WebSocket?} ws
+ * @param {CloseEvent?} event null when closed by ourselves
+ */
+const closeWS = (provider, ws, event) => {
+  if (ws === null || ws !== provider.ws) return
+  provider.ws = null;
+  ws.onopen = ws.onmessage = ws.onclose = null;
+  ws.onerror = () => {};
+  ws.close();
+  clearTimeout(provider._probeTimeout);
+  provider.wsconnecting = false;
+  provider.emit('connection-close', [event, provider]);
+  if (provider.wsconnected) {
+    provider.wsconnected = false;
+    provider.synced = false;
+    // update awareness (all users except local left)
+    removeAwarenessStates(
+      provider.awareness,
+      Array.from(provider.awareness.getStates().keys()).filter((client) =>
+        client !== provider.doc.clientID
+      ),
+      provider
+    );
+    provider.emit('status', [{
+      status: 'disconnected'
+    }]);
+  } else {
+    provider.wsUnsuccessfulReconnects++;
+  }
+  // Start with no reconnect timeout and increase timeout by
+  // using exponential backoff starting with 100ms
+  clearTimeout(provider._reconnectTimeout);
+  provider._reconnectTimeout = setTimeout(
+    setupWS,
+    min(
+      pow(2, provider.wsUnsuccessfulReconnects) * 100,
+      provider.maxBackoffTime
+    ),
+    provider
+  );
+};
+
+/**
+ * The page is visible or online again: replace a pending socket, probe an open one.
+ *
+ * @param {WebsocketProvider} provider
+ */
+const resumeWS = (provider) => {
+  if (!provider.shouldConnect) return
+  const ws = provider.ws;
+  if (ws !== null && provider.wsconnected && ws.readyState === ws.OPEN) {
+    const probeStart = getUnixTime();
+    const encoder = createEncoder();
+    writeVarUint(encoder, messageSync);
+    writeSyncStep1(encoder, provider.doc);
+    ws.send(toUint8Array(encoder)); // the server always answers with sync step 2
+    clearTimeout(provider._probeTimeout);
+    provider._probeTimeout = setTimeout(() => {
+      if (provider.wsLastMessageReceived < probeStart) closeWS(provider, ws, null);
+    }, probeTimeout);
+  } else {
+    closeWS(provider, ws, null);
+    clearTimeout(provider._reconnectTimeout);
+    setupWS(provider);
+  }
+};
+
+/**
  * @param {WebsocketProvider} provider
  */
 const setupWS = (provider) => {
@@ -1651,51 +1815,21 @@ const setupWS = (provider) => {
     websocket.binaryType = 'arraybuffer';
     provider.ws = websocket;
     provider.wsconnecting = true;
+    provider._connectStart = getUnixTime();
     provider.wsconnected = false;
     provider.synced = false;
 
     websocket.onmessage = (event) => {
       provider.wsLastMessageReceived = getUnixTime();
       const encoder = readMessage(provider, new Uint8Array(event.data), true);
-      if (length$1(encoder) > 1) {
+      if (length(encoder) > 1) {
         websocket.send(toUint8Array(encoder));
       }
     };
     websocket.onerror = (event) => {
       provider.emit('connection-error', [event, provider]);
     };
-    websocket.onclose = (event) => {
-      provider.emit('connection-close', [event, provider]);
-      provider.ws = null;
-      provider.wsconnecting = false;
-      if (provider.wsconnected) {
-        provider.wsconnected = false;
-        provider.synced = false;
-        // update awareness (all users except local left)
-        removeAwarenessStates(
-          provider.awareness,
-          Array.from(provider.awareness.getStates().keys()).filter((client) =>
-            client !== provider.doc.clientID
-          ),
-          provider
-        );
-        provider.emit('status', [{
-          status: 'disconnected'
-        }]);
-      } else {
-        provider.wsUnsuccessfulReconnects++;
-      }
-      // Start with no reconnect timeout and increase timeout by
-      // using exponential backoff starting with 100ms
-      setTimeout(
-        setupWS,
-        min(
-          pow(2, provider.wsUnsuccessfulReconnects) * 100,
-          provider.maxBackoffTime
-        ),
-        provider
-      );
-    };
+    websocket.onclose = (event) => closeWS(provider, websocket, event);
     websocket.onopen = () => {
       provider.wsLastMessageReceived = getUnixTime();
       provider.wsconnecting = false;
@@ -1807,6 +1941,13 @@ class WebsocketProvider extends Observable {
      */
     this.ws = null;
     this.wsLastMessageReceived = 0;
+    this._connectStart = 0;
+    /** @type {any} */
+    this._reconnectTimeout = undefined;
+    /** @type {any} */
+    this._probeTimeout = undefined;
+    /** @type {any} */
+    this._resumeTimeout = undefined;
     /**
      * Whether to connect to other peers or not
      * @type {boolean}
@@ -1836,7 +1977,7 @@ class WebsocketProvider extends Observable {
     this._bcSubscriber = (data, origin) => {
       if (origin !== this) {
         const encoder = readMessage(this, new Uint8Array(data), false);
-        if (length$1(encoder) > 1) {
+        if (length(encoder) > 1) {
           publish(this.bcChannel, toUint8Array(encoder), this);
         }
       }
@@ -1869,17 +2010,25 @@ class WebsocketProvider extends Observable {
       );
       broadcastMessage(this, toUint8Array(encoder));
     };
-    this._unloadHandler = () => {
+    this._exitHandler = () => {
       removeAwarenessStates(
         this.awareness,
         [doc.clientID],
-        'window unload'
+        'app closed'
       );
     };
+    // several events fire on one resume, act once
+    this._resumeHandler = () => {
+      clearTimeout(this._resumeTimeout);
+      if (document.visibilityState === 'visible') {
+        this._resumeTimeout = setTimeout(resumeWS, resumeDelay, this);
+      }
+    };
     if (typeof window !== 'undefined') {
-      window.addEventListener('unload', this._unloadHandler);
+      document.addEventListener('visibilitychange', this._resumeHandler);
+      window.addEventListener('online', this._resumeHandler);
     } else if (typeof process !== 'undefined') {
-      process.on('exit', this._unloadHandler);
+      process.on('exit', this._exitHandler);
     }
     awareness.on('update', this._awarenessUpdateHandler);
     this._checkInterval = /** @type {any} */ (setInterval(() => {
@@ -1890,7 +2039,12 @@ class WebsocketProvider extends Observable {
       ) {
         // no message received in a long time - not even your own awareness
         // updates (which are updated every 15 seconds)
-        /** @type {WebSocket} */ (this.ws).close();
+        closeWS(this, this.ws, null);
+      } else if (
+        this.wsconnecting &&
+        connectTimeout < getUnixTime() - this._connectStart
+      ) {
+        closeWS(this, this.ws, null);
       }
     }, messageReconnectTimeout / 10));
     if (connect) {
@@ -1920,9 +2074,10 @@ class WebsocketProvider extends Observable {
     clearInterval(this._checkInterval);
     this.disconnect();
     if (typeof window !== 'undefined') {
-      window.removeEventListener('unload', this._unloadHandler);
+      document.removeEventListener('visibilitychange', this._resumeHandler);
+      window.removeEventListener('online', this._resumeHandler);
     } else if (typeof process !== 'undefined') {
-      process.off('exit', this._unloadHandler);
+      process.off('exit', this._exitHandler);
     }
     this.awareness.off('update', this._awarenessUpdateHandler);
     this.doc.off('update', this._updateHandler);
@@ -1992,9 +2147,9 @@ class WebsocketProvider extends Observable {
   disconnect () {
     this.shouldConnect = false;
     this.disconnectBc();
-    if (this.ws !== null) {
-      this.ws.close();
-    }
+    closeWS(this, this.ws, null);
+    clearTimeout(this._reconnectTimeout);
+    clearTimeout(this._resumeTimeout);
   }
 
   connect () {
