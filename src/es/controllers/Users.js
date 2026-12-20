@@ -15,7 +15,7 @@ import { EventDrivenYjs } from '../EventDrivenYjs.js'
 
 /**
  * Connected User Expl.: { providerName: InitialUserValue[] }
- @typedef {{string: import("../EventDrivenYjs").InitialUserValue[]}} ConnectedUsers
+ @typedef {Object<string, import("../EventDrivenYjs").InitialUserValue[]>} ConnectedUsers
 */
 
 /**
@@ -221,7 +221,7 @@ export const Users = (ChosenHTMLElement = WebWorker()) => class Users extends Ch
                         if (url.includes(name) && url.includes(providerName?.replace(/^[a-zA-Z0-9+.-]*:\/\//, ''))) connectedUsersArray = connectedUserType.connectedUsers[key]
                       })
                     }
-                    // only users with lastTimeVisited within24h as connected
+                    // users who list each other as connected on this provider (no time check: lastTimeVisited is not looked at)
                     if (Array.isArray(connectedUsersArray) && connectedUsersArray?.find(connectedUser => (connectedUser?.uid === user.uid))) {
                       user.mutuallyConnectedUsers[url] = [...user.mutuallyConnectedUsers[url] || [], connectedUser]
                       mutuallyConnectedUsersCount++
