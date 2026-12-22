@@ -110,10 +110,18 @@ const NotificationServiceWorker = (ChosenExtend = class {}) => class Notificatio
    */
   async handlePush (data, isDeclarative = false) {
     const [clientList, uids] = await Promise.all([this.clientList, localforage.getItem('uid')])
-    if (!data?.room || !data.sendNotifications || (uids || []).includes(data.uid)) return this.showSilent(data?.room || 'fallback')
+    // Chrome needs no notification while a window of the origin is visible ("sites with a currently visible tab don't need to show
+    // notifications"); a show-and-close there only flashes "Update available". Safari must always show one.
+    const mayStaySilent = !this.isSafari && !isDeclarative && clientList.some(client => client.visibilityState === 'visible')
+    if (!data?.room || !data.sendNotifications || (uids || []).includes(data.uid)) {
+      // e.g. the user's own message, still pushed by servers older than y-websocket 54cfcf5 (no sender uid filter)
+      if (mayStaySilent) return
+      return this.showSilent(data?.room || 'fallback')
+    }
     const roomIsVisible = clientList.some(client => client.visibilityState === 'visible' && this.isSameRoom(this.roomOf(client), data.room))
     if (roomIsVisible) {
-      // the user reads the room already: Chrome/Firefox get a silent, closed notification; Safari (iOS) must keep one, so it stays, without sound
+      // the user reads the room already: Chrome/Firefox show nothing; Safari (iOS) must keep one, so it stays, without sound
+      if (mayStaySilent) return
       return this.isSafari || isDeclarative
         ? this.showNotification(data, undefined, true, { silent: true, store: false })
         : this.showSilent(data.room)
