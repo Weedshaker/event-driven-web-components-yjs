@@ -120,7 +120,7 @@ export const Users = (ChosenHTMLElement = WebWorker()) => class Users extends Ch
       const stateValueUsers = event.detail.stateValues ? event.detail.stateValues.map(stateValue => stateValue.user) : []
       let selfUser = {
         epoch: event.detail.epoch,
-        fingerprint: event.detail.fingerprint,
+        // fingerprint: event.detail.fingerprint,
         userAgent: event.detail.userAgent,
         localEpoch: event.detail.localEpoch,
         sessionEpoch: event.detail.sessionEpoch,
@@ -250,11 +250,13 @@ export const Users = (ChosenHTMLElement = WebWorker()) => class Users extends Ch
                   let fullUser
                   if (!usersConnectedWithSelf.has(user.uid) && (fullUser = users.get(user.uid))) {
                     usersConnectedWithSelf.set(user.uid, fullUser)
+                    // @ts-ignore
                     fillUsers(fullUser.mutuallyConnectedUsers)
                   }
                 })
               }
             }
+            // @ts-ignore
             fillUsers(mutuallyConnectedUsers)
           }
           // allUsers just all ever written into the CRDT, users which have a confirmed mutual connection, usersConnectedWithSelf are directly or indirectly mutually connected
