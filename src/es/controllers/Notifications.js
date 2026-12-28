@@ -110,6 +110,8 @@ export const Notifications = (ChosenHTMLElement = WebWorker()) => class Notifica
             value: self.Environment.keepAlive
           }))
         })
+        // initially inform the sw about the mutes (also mutes set before the sw knew them), it keeps muted rooms and servers unsubscribed from push
+        this.postMutes()
         /** @type {Promise<PushSubscription|null>} */
         this.pushSubscription = this.serviceWorkerRegistration.then(serviceWorkerRegistration => {
           serviceWorkerRegistration.update()
@@ -312,6 +314,8 @@ export const Notifications = (ChosenHTMLElement = WebWorker()) => class Notifica
           cancelable: true,
           composed: true
         }))).then(async () => {
+          // mute stops push, too, not only the fetch
+          this.postMutes(notifications.value.mutes)
           const result = await this.updateNotifications()
           if (event.detail?.resolve) event.detail.resolve(result)
           this.dispatchEvent(new CustomEvent(`${this.namespace}notifications`, {
@@ -358,6 +362,7 @@ export const Notifications = (ChosenHTMLElement = WebWorker()) => class Notifica
           cancelable: true,
           composed: true
         }))).then(async () => {
+          this.postMutes(notifications.value.mutes)
           const result = await this.updateNotifications(undefined, true)
           if (event.detail?.resolve) event.detail.resolve(result)
           this.dispatchEvent(new CustomEvent(`${this.namespace}notifications`, {
@@ -548,6 +553,11 @@ export const Notifications = (ChosenHTMLElement = WebWorker()) => class Notifica
       // the uid lets the server skip the sender's own subscription
       const uid = await Promise.race([this.uid, new Promise(resolve => setTimeout(resolve, 3000))])
       const httpUrl = urlHttpProtocol(url)
+      // a muted room or server gets no push subscription at the server (the auto subscribe on load would undo the mute),
+      // the service worker still remembers it, to subscribe it on unmute
+      if (route === 'subscribe' && Notifications.isMuted(await this.getMutes(), room, httpUrl)) {
+        return (await this.serviceWorkerRegistration)?.active?.postMessage(JSON.stringify({ key: 'subscription', route, url: httpUrl, room, uid, applicationServerKey: this.applicationServerKey }))
+      }
       return fetch(`${httpUrl}/${route}`, {
         method: 'POST',
         body: JSON.stringify(Object.assign(JSON.parse(JSON.stringify(pushSubscription)), { room, uid })),
@@ -567,6 +577,52 @@ export const Notifications = (ChosenHTMLElement = WebWorker()) => class Notifica
         console.info('notification subscription', { this: this, text, url })
       }).catch(error => console.error(error))
     })
+  }
+
+  /**
+   * the mutes from storage, same as updateNotifications reads them
+   *
+   * @return {Promise<{roomNames?: string[], hostnames?: string[]}>}
+   */
+  getMutes () {
+    return new Promise(resolve => this.dispatchEvent(new CustomEvent('storage-get', {
+      detail: {
+        key: `${this.roomNamePrefix}notifications`,
+        resolve
+      },
+      bubbles: true,
+      cancelable: true,
+      composed: true
+    }))).then(notifications => notifications?.value?.mutes || {})
+  }
+
+  /**
+   * the service worker unsubscribes muted rooms and servers from push and subscribes them again on unmute
+   *
+   * @param {{roomNames?: string[], hostnames?: string[]}} [mutes]
+   * @return {Promise<void>}
+   */
+  async postMutes (mutes) {
+    if (!this.serviceWorkerRegistration) return
+    if (!mutes) mutes = await this.getMutes()
+    const serviceWorkerRegistration = await this.serviceWorkerRegistration
+    serviceWorkerRegistration?.active?.postMessage(JSON.stringify({ key: 'mutes', value: { roomNames: mutes.roomNames || [], hostnames: mutes.hostnames || [] } }))
+  }
+
+  /**
+   * same rule as _getNotifications: room name, else the hostname of the server
+   *
+   * @param {{roomNames?: string[], hostnames?: string[]}} mutes
+   * @param {string} room
+   * @param {string} url
+   * @return {boolean}
+   */
+  static isMuted (mutes, room, url) {
+    let hostname = ''
+    try {
+      hostname = new URL(url).hostname
+    } catch (error) {}
+    return !!(mutes?.roomNames?.includes(room) || (hostname && mutes?.hostnames?.includes(hostname)))
   }
 
   get applicationServerKey () {

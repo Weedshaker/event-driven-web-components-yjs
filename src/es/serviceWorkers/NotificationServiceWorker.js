@@ -7,7 +7,7 @@ const NotificationServiceWorker = (ChosenExtend = class {}) => class Notificatio
 
     this.notificationsMax = 9
     // localforage keys which are no room
-    this.reservedKeys = ['uid', 'keepAlive', 'subscriptions', 'applicationServerKey']
+    this.reservedKeys = ['uid', 'keepAlive', 'subscriptions', 'applicationServerKey', 'mutes']
     // read-modify-write on localforage one after the other (several servers push the same message at once)
     this.storeQueue = Promise.resolve()
     localforage.config({name: 'notifications'})
@@ -52,6 +52,8 @@ const NotificationServiceWorker = (ChosenExtend = class {}) => class Notificatio
       }
       // the client tells which room it (un)subscribed at which server, so the worker can renew them (pushsubscriptionchange, server restart)
       if (data.key === 'subscription' && data.url && data.room) return event.waitUntil(this.updateSubscriptions(data))
+      // the client's muted rooms and servers (Notifications.js postMutes): unsubscribe them from push, subscribe them again on unmute
+      if (data.key === 'mutes' && data.value) return event.waitUntil(this.updateMutes(data.value))
       if (data.key === 'resubscribe') return event.waitUntil(self.registration.pushManager.getSubscription().then(subscription => this.resubscribeAll(subscription)))
       if (data.room) {
         if (data.key === 'requestClearNotifications') {
@@ -109,12 +111,13 @@ const NotificationServiceWorker = (ChosenExtend = class {}) => class Notificatio
    * @return {Promise<void>}
    */
   async handlePush (data, isDeclarative = false) {
-    const [clientList, uids] = await Promise.all([this.clientList, localforage.getItem('uid')])
+    const [clientList, uids, mutes] = await Promise.all([this.clientList, localforage.getItem('uid'), localforage.getItem('mutes')])
     // Chrome needs no notification while a window of the origin is visible ("sites with a currently visible tab don't need to show
     // notifications"); a show-and-close there only flashes "Update available". Safari must always show one.
     const mayStaySilent = !this.isSafari && !isDeclarative && clientList.some(client => client.visibilityState === 'visible')
-    if (!data?.room || !data.sendNotifications || (uids || []).includes(data.uid)) {
-      // e.g. the user's own message, still pushed by servers older than y-websocket 54cfcf5 (no sender uid filter)
+    if (!data?.room || !data.sendNotifications || (uids || []).includes(data.uid) || this.isMuted(mutes, data.room, data.hostAndPort)) {
+      // e.g. the user's own message, still pushed by servers older than y-websocket 54cfcf5 (no sender uid filter),
+      // or a muted room/server whose unsubscribe did not reach the server
       if (mayStaySilent) return
       return this.showSilent(data?.room || 'fallback')
     }
@@ -173,17 +176,66 @@ const NotificationServiceWorker = (ChosenExtend = class {}) => class Notificatio
    * @return {Promise<any>}
    */
   async resubscribeAll (subscription, oldSubscription = null) {
-    const entries = await localforage.getItem('subscriptions')
+    const [entries, mutes] = await Promise.all([localforage.getItem('subscriptions'), localforage.getItem('mutes')])
     if (!subscription || !Array.isArray(entries)) return
-    const post = (entry, route, subscription) => fetch(`${entry.url}/${route}`, {
+    const post = (entry, route, subscription) => this.postSubscription(entry, route, subscription)
+    // muted rooms and servers stay unsubscribed
+    return Promise.allSettled(entries.filter(entry => !this.isMuted(mutes, entry.room, entry.url)).flatMap(entry => oldSubscription && oldSubscription.endpoint !== subscription.endpoint
+      ? [post(entry, 'unsubscribe', oldSubscription), post(entry, 'subscribe', subscription)]
+      : [post(entry, 'subscribe', subscription)]
+    ))
+  }
+
+  /**
+   * @param {{url: string, room: string, uid?: string}} entry
+   * @param {'subscribe'|'unsubscribe'} route
+   * @param {PushSubscription} subscription
+   * @return {Promise<Response>}
+   */
+  postSubscription (entry, route, subscription) {
+    return fetch(`${entry.url}/${route}`, {
       method: 'POST',
       body: JSON.stringify({ ...subscription.toJSON(), room: entry.room, uid: entry.uid }),
       headers: { 'Content-Type': 'application/json' }
     })
-    return Promise.allSettled(entries.flatMap(entry => oldSubscription && oldSubscription.endpoint !== subscription.endpoint
-      ? [post(entry, 'unsubscribe', oldSubscription), post(entry, 'subscribe', subscription)]
-      : [post(entry, 'subscribe', subscription)]
-    ))
+  }
+
+  /**
+   * store the mutes and tell the servers: newly muted entries unsubscribe, newly unmuted subscribe again
+   * (mutes the worker never saw before count as new, so mutes set before this worker version take effect too)
+   *
+   * @param {{roomNames?: string[], hostnames?: string[]}} mutes
+   * @return {Promise<any>}
+   */
+  updateMutes (mutes) {
+    let changed = []
+    return (this.storeQueue = this.storeQueue.then(async () => {
+      const [entries, oldMutes] = await Promise.all([localforage.getItem('subscriptions'), localforage.getItem('mutes')])
+      await localforage.setItem('mutes', mutes)
+      if (Array.isArray(entries)) changed = entries.filter(entry => this.isMuted(oldMutes, entry.room, entry.url) !== this.isMuted(mutes, entry.room, entry.url))
+    }).catch(error => console.warn(error))).then(async () => {
+      // network outside the store queue, it must not hold up storing notifications
+      const subscription = changed.length ? await self.registration.pushManager.getSubscription() : null
+      if (!subscription) return
+      return Promise.allSettled(changed.map(entry => this.postSubscription(entry, this.isMuted(mutes, entry.room, entry.url) ? 'unsubscribe' : 'subscribe', subscription)))
+    })
+  }
+
+  /**
+   * same rule as Notifications.js _getNotifications: room name, else the hostname of the server
+   *
+   * @param {{roomNames?: string[], hostnames?: string[]}|null} mutes
+   * @param {string} room
+   * @param {string} [url] server url (http(s) or ws(s), e.g. hostAndPort of a push)
+   * @return {boolean}
+   */
+  isMuted (mutes, room, url) {
+    if (!mutes) return false
+    let hostname = ''
+    try {
+      hostname = new URL(url).hostname
+    } catch (error) {}
+    return !!((mutes.roomNames || []).some(roomName => this.isSameRoom(roomName, room)) || (hostname && (mutes.hostnames || []).includes(hostname)))
   }
 
   // NOTE: self.removeEventListener('push'... does not work resp. adding after the initial face is not allowed
