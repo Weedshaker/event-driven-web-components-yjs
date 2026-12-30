@@ -185,13 +185,13 @@ export const Users = (ChosenHTMLElement = WebWorker()) => class Users extends Ch
       const uid = await this.uid
       /* type: event.detail.type */ // protect the original users map
       const selfUser = self.structuredClone(event.detail.type.get(uid))
-      /** @type {null | GetDataResult} */
+      /** @type {null | Promise<GetDataResult>} */
       let getDataResult = null
       /** @return {Promise<GetDataResult>} */
       const getData = async () => {
         if (getDataResult) return getDataResult
         // @ts-ignore
-        return (getDataResult = await this.webWorker((type, uid, separator) => {
+        return (getDataResult = this.webWorker((type, uid, separator) => {
           type = new Map(type)
           /** @type {UsersContainer} */
           const users = new Map()

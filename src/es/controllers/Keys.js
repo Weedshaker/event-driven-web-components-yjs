@@ -81,6 +81,7 @@
 export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends ChosenHTMLElement {
   /** @type {KEY_CONTAINERS | []} */
   #lastGetKeysContainers= []
+  #decryptLogged = new Map()
   /**
    * Creates an instance keys. The constructor will be called for every custom element using this class when initially created.
    *
@@ -745,6 +746,12 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
    */
   async #decrypt (encrypted, keyContainer, uid = null, setKeyProperty = true, setActiveRoomDefaultKey = true) {
     let setKeyPropertyResult = null
+    // throttle for this info, it is not super valuable, more an information on key, thats also why a maxLength of decryptions we track
+    if (setKeyProperty) {
+      const logKey = `${keyContainer.key.epoch}|${uid}|${await (await this.roomPromise).room}`
+      if (Date.now() - (this.#decryptLogged.get(logKey) || 0) < 60000) setKeyProperty = false
+      else this.#decryptLogged.set(logKey, Date.now())
+    }
     if (setKeyProperty) {
       setKeyPropertyResult = await this.#setKeyProperty(keyContainer.key.epoch, 'private.decrypted', [{
         uid,

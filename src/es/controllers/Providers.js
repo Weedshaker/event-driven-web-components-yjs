@@ -170,12 +170,16 @@ export const Providers = (ChosenHTMLElement = WebWorker()) => class Providers ex
         const allProviders = await getProviders((await event.detail.getData()).allUsers, false)
         const providers = await getProviders((await event.detail.getData()).users, true)
         const reduceProvidersToUrls = providers => Array.from(providers).reduce((acc, [providerName, providerMap]) => Array.from(providerMap).reduce((acc, [url, users]) => [...acc, `${providerName}${separator}${url}`], acc), [])
-        if (addToStorage) {
+        const storageDetail = {
+          allProviders: reduceProvidersToUrls(allProviders),
+          providers: reduceProvidersToUrls(providers)
+        }
+        // a unique merge of the same lists changes nothing in storage, skip the read-modify-write of all rooms
+        const storageDetailString = JSON.stringify(storageDetail)
+        if (addToStorage && storageDetailString !== this.lastStorageDetailString) {
+          this.lastStorageDetailString = storageDetailString
           this.dispatchEvent(new CustomEvent(`${this.namespace}merge-unique-active-room`, {
-            detail: {
-              allProviders: reduceProvidersToUrls(allProviders),
-              providers: reduceProvidersToUrls(providers)
-            },
+            detail: storageDetail,
             bubbles: true,
             cancelable: true,
             composed: true
