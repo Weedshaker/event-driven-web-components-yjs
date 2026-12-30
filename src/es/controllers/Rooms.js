@@ -218,6 +218,8 @@ export const Rooms = (ChosenHTMLElement = HTMLElement) => class Rooms extends Ch
     this.globalEventTarget.addEventListener(`${this.namespace}merge-room`, this.mergeRoomEventListener)
     this.globalEventTarget.addEventListener(`${this.namespace}merge-unique-active-room`, this.mergeUniqueActiveRoomEventListener)
     this.globalEventTarget.addEventListener(`${this.namespace}delete-room`, this.deleteRoomEventListener)
+    this.saveRoomRunning = false
+    this.saveRoomQueued = false
     this.saveRoom()
     if (this.isConnected) this.connectedCallbackOnce()
   }
