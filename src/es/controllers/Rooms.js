@@ -269,6 +269,9 @@ export const Rooms = (ChosenHTMLElement = HTMLElement) => class Rooms extends Ch
   }
 
   saveRoom () {
+    // one save in flight, at most one queued: a burst of yjs-chat-update triggers 2 merges instead of one per update
+    if (this.saveRoomRunning) return (this.saveRoomQueued = true)
+    this.saveRoomRunning = true
     // save room name and last focused timestamp to local storage
     // dispatch from self.Environment?.router that it also works on disconnect, since the storage controller is above the router
     this.roomPromise.then(async ({ locationHref, room }) => {
@@ -290,20 +293,28 @@ export const Rooms = (ChosenHTMLElement = HTMLElement) => class Rooms extends Ch
       }
       // @ts-ignore
       if (!roomValue.enteredProviders || !Object.keys(roomValue.enteredProviders).length) delete roomValue.enteredProviders;
+      const roomName = await room
       // @ts-ignore
-      (self.Environment?.router || this).dispatchEvent(new CustomEvent('storage-merge', {
+      await new Promise(resolve => (self.Environment?.router || this).dispatchEvent(new CustomEvent('storage-merge', {
         detail: {
           key: `${this.roomNamePrefix}rooms`,
           value: {
-            [await room]: roomValue
+            [roomName]: roomValue
           },
           concat: 'unshift',
-          maxLength: 20
+          maxLength: 20,
+          resolve
         },
         bubbles: true,
         cancelable: true,
         composed: true
-      }))
+      })))
+    }).finally(() => {
+      this.saveRoomRunning = false
+      if (this.saveRoomQueued) {
+        this.saveRoomQueued = false
+        this.saveRoom()
+      }
     })
   }
 
