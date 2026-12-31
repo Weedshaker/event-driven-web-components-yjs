@@ -922,6 +922,11 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
     const keyContainers = await this.#setKey(decryptedKeyContainer, publicKey, setActiveRoomDefaultKey, acceptAnyKey)
     // @ts-ignore
     if (keyContainers.error) return keyContainers
+    // answer with the stored container: decryptedKeyContainer is the wire clone without private, #setKey only completes it when it stores it (not on its early return for a known epoch)
+    // @ts-ignore
+    const storedKeyContainer = await this.#getKey(decryptedKeyContainer.key.epoch, keyContainers)
+    // not stored yet: a parallel receive of the same key is still setting it and answers itself
+    if (!storedKeyContainer) return { error: true, message: 'Key is already being set' }
     const user = (await new Promise(resolve => this.dispatchEvent(new CustomEvent('yjs-get-user', {
       detail: {
         resolve,
@@ -943,7 +948,7 @@ export const Keys = (ChosenHTMLElement = HTMLElement) => class Keys extends Chos
       arrayFilter: this.arrayPublicKeyFilterFunction
     })
     return {
-      decrypted: decryptedKeyContainer,
+      decrypted: storedKeyContainer,
       keyContainers
     }
   }
